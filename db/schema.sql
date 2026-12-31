@@ -996,6 +996,17 @@ CREATE TABLE device_calls(
   PRIMARY KEY (device, path, agent)
 );
 
+-- The units each person reads numbers in (dwp #255, dwp-api display_units):
+-- kind 'rider' for a linked person's own, 'device' for a device group's
+-- before it was linked (owner the device that holds it).
+CREATE TABLE app_display_units(
+  kind VARCHAR,
+  owner VARCHAR,
+  units JSON,              -- {wind, speed, distance, temperature, height, clock, date}
+  changed TIMESTAMPTZ,
+  PRIMARY KEY (kind, owner)
+);
+
 -- Data exports the apps asked for (dwp #185), without the push token.
 CREATE TABLE app_exports(
   id VARCHAR PRIMARY KEY,

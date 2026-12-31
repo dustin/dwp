@@ -282,6 +282,9 @@ TABLES = [
     ("device_calls", "device_calls",
      [c("device", "VARCHAR"), c("path", "VARCHAR"), c("agent", "VARCHAR"),
       c("first", "TIMESTAMPTZ"), c("last", "TIMESTAMPTZ"), c("n", "BIGINT")], []),
+    # the units each person reads numbers in (dwp #255)
+    ("display_units", "app_display_units",
+     [c("kind", "VARCHAR"), c("owner", "VARCHAR"), c("units", "JSON"), c("changed", "EPOCH")], []),
     ("uploads", "app_upload_log",
      [c("id", "VARCHAR"), c("device", "VARCHAR"), c("rider", "VARCHAR"), c("received", "TIMESTAMPTZ"),
       c("name", "VARCHAR"), c("foil", "VARCHAR"), c("board", "VARCHAR"), c("state", "VARCHAR"),

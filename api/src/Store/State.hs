@@ -9,6 +9,7 @@ import           API.State
 import           API.Types     (Device)
 import           API.Units     (timestamp)
 import           Store.Admin   (isAdmin)
+import           Store.DisplayUnits (unitsOf)
 import           Data.Time     (UTCTime)
 import           Store.Db      (Conn)
 import           Store.Edits   (recentEdits)
@@ -26,5 +27,6 @@ stateOf c who now = do
     <*> (fmap (ExportView (timestamp now)) <$> maybe (pure Nothing) (latestExport c) rider)
     <*> maybe (pure []) editsOf rider
     <*> isAdmin c who
+    <*> unitsOf c who
   where
     editsOf r = map (EditView who) <$> recentEdits c r (timestamp now)

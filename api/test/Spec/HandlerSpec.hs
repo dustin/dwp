@@ -797,6 +797,40 @@ spec = do
         , ("started", Bool False), ("ended", Bool False), ("messages", Bool False) ]
       at ["error"] (jsonBody refused) `shouldBe` Just (String "not in that crew")
 
+  describe "display units (dwp #255)" do
+    it "are the person's: kept for the unlinked device, then its rider, and in every state" do
+      w <- newWorld
+      r0 <- signedPost w secretA "/app/crews" []
+      at ["state", "units", "wind"] (jsonBody r0) `shouldBe` Just (String "kn")
+      at ["state", "units", "date"] (jsonBody r0) `shouldBe` Just (String "iso")
+      r <- signedPost w secretA "/app/units" [("units", object ["wind" .= ("mph" :: Text), "distance" .= ("mi" :: Text)])]
+      code r `shouldBe` 200
+      at ["units", "wind"] (jsonBody r) `shouldBe` Just (String "mph")
+      at ["units", "speed"] (jsonBody r) `shouldBe` Just (String "kmh") -- left out: the default
+      at ["state", "units", "distance"] (jsonBody r) `shouldBe` Just (String "mi")
+      -- linked, the rider has no setting yet: the one made before carries over
+      link w secretA
+      r2 <- signedPost w secretA "/app/crews" []
+      at ["state", "units", "wind"] (jsonBody r2) `shouldBe` Just (String "mph")
+      -- a change now is the rider's, so the rider's other devices read it
+      _ <- signedPost w secretA "/app/units" [("units", object ["wind" .= ("kmh" :: Text)])]
+      link w secretB
+      r3 <- signedPost w secretB "/app/crews" []
+      at ["state", "units", "wind"] (jsonBody r3) `shouldBe` Just (String "kmh")
+      at ["state", "units", "distance"] (jsonBody r3) `shouldBe` Just (String "km")
+      page <- jsonBody <$> getAuth w "/backend/table/display_units"
+      at ["rows", "0", "kind"] page `shouldBe` Just (String "device")
+      at ["rows", "1", "kind"] page `shouldBe` Just (String "rider")
+      at ["rows", "1", "owner"] page `shouldBe` Just (String "walter")
+
+    it "refuses a choice that isn't one" do
+      w <- newWorld
+      r <- signedPost w secretA "/app/units" [("units", object ["wind" .= ("beaufort" :: Text)])]
+      code r `shouldBe` 400
+      at ["error"] (jsonBody r) `shouldBe` Just (String "wind must be one of kn, mph, kmh, ms")
+      bad <- signedPost w secretA "/app/units" [("units", String "mph")]
+      at ["error"] (jsonBody bad) `shouldBe` Just (String "units must be an object")
+
   describe "admin controls in the apps" do
     let makeAdmin w rider = rawPost w [("Authorization", "Bearer sekrit")] "/backend/admins"
           (encode (object ["rider" .= (rider :: Text), "admin" .= True, "by" .= ("@dustin:example.org" :: Text)]))

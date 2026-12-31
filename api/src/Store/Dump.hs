@@ -67,6 +67,7 @@ spec = \case
   "exports" -> Just (whole
     "SELECT id, device, rider, requested, state, taken, finished, platform, app, url, expires, runs, size, why, notified FROM exports")
   "device_calls" -> Just (whole "SELECT * FROM device_calls")
+  "display_units" -> Just (whole "SELECT * FROM display_units")
   "uploads" -> Just (whole
     "SELECT id, device, rider, received, name, foil, board, state, taken, finished, report, tries, retry_at, stuck,\
     \ source, gear_seq, gear_done, gear_error, app, gpx IS NOT NULL AS gpx_kept FROM uploads")

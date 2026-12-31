@@ -62,6 +62,8 @@ module FX.Store
   , takeFinishedExports
   , pushSwitch
   , isAdmin
+  , unitsOf
+  , setUnits
   , admins
   , changeAdmin
   , logAdmin
@@ -75,6 +77,7 @@ import           API.Bus         (BotCommand, Change)
 import           API.Check       (Check)
 import           API.Counts      (Latest)
 import           API.Edits       (Accepted, EditReq, SyncedEdit)
+import           API.DisplayUnits (DisplayUnits)
 import           API.Crews       (CrewChange, CrewRoster, CrewRow, CrewSet, CrewView,
                                   MemberRow)
 import           API.Events      (DeviceRow, EventBatch, StoredEvent)
@@ -212,6 +215,10 @@ data Store :: Effect where
   PushSwitch :: Maybe Bool -> Timestamp -> Store m (Bool, Maybe Timestamp)
   -- | Whether the device is linked to an admin rider ("API.Admin").
   IsAdmin :: Device -> Store m Bool
+  -- | The units the device's person reads numbers in (dwp #255).
+  UnitsOf :: Device -> Store m DisplayUnits
+  -- | Keep them, for the device's rider or, unlinked, its group.
+  SetUnits :: Device -> DisplayUnits -> Timestamp -> Store m DisplayUnits
   -- | Every admin.
   Admins :: Store m [AdminRow]
   -- | Make a rider an admin (True) or not, as someone says.

@@ -22,6 +22,7 @@ library
       API.Cors
       API.Counts
       API.Crews
+      API.DisplayUnits
       API.Edits
       API.Events
       API.Exports
@@ -68,6 +69,7 @@ library
       Store.Commands
       Store.Crews
       Store.Db
+      Store.DisplayUnits
       Store.Dump
       Store.Edits
       Store.Events

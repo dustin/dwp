@@ -23,6 +23,7 @@ import           API.Check                 (Check, asBool, asList, asNumber, asO
                                             asText, field, isTrue)
 import           API.Counts                (spotCounts)
 import           API.Crews                 (parseCrewSet, rosterRiders)
+import qualified API.DisplayUnits          as DisplayUnits
 import qualified API.Crews                 as Crews
 import           API.Events                (DeviceRow (..), EventBatch (..),
                                             linkCode, parseBatch, spots)
@@ -133,6 +134,7 @@ routes token =
   , (POST, "/app/push", pushPost)
   , (POST, "/app/crews", crewsPost)
   , (POST, "/app/crews/flags", crewFlagsPost)
+  , (POST, "/app/units", unitsPost)
   , (POST, "/app/exports", exportsPost)
   , (POST, "/app/health-extras", healthPost)
   , (POST, "/app/trim", trimPost)
@@ -379,6 +381,16 @@ crewFlagsPost = do
   cs <- checked (parseCrewSet o)
   views <- orRefuse (setCrewFlags who cs)
   withState who ["crews" .= views]
+
+-- | The units the device's person reads numbers in (dwp #255): kept for
+-- their rider, or the unlinked group, and in every reply's state after.
+unitsPost :: Api es => Action es ()
+unitsPost = do
+  (who, o) <- signed DisplayUnits.maxBody withKey
+  u <- checked (DisplayUnits.parseUnits o)
+  t <- lift now
+  kept <- lift (setUnits who u (timestamp t))
+  withState who ["units" .= kept]
 
 exportsPost :: Api es => Action es ()
 exportsPost = do

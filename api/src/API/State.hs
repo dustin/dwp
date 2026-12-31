@@ -6,6 +6,7 @@ module API.State
   , recentUploads
   ) where
 
+import           API.DisplayUnits (DisplayUnits)
 import           API.Edits   (EditView)
 import           API.Events  (Account, Mine)
 import           API.Exports (ExportView)
@@ -15,7 +16,7 @@ import           Data.Aeson  (ToJSON (..), object, (.=))
 -- | @account@ is @{}@ for a device that never claimed a name; @uploads@ are
 -- the device's own and, linked, its rider's latest; @export@ the rider's
 -- latest data export; @edits@ the rider's latest edits and how each went
--- (dwp #175).
+-- (dwp #175); @units@ the units its person reads numbers in (dwp #255).
 data DeviceState = DeviceState
   { account :: Maybe Account
   , mine    :: [Mine]
@@ -23,6 +24,7 @@ data DeviceState = DeviceState
   , export  :: Maybe ExportView
   , edits   :: [EditView]
   , admin   :: Bool -- ^ linked to an admin rider: the app shows its admin controls
+  , units   :: DisplayUnits
   }
 
 instance ToJSON DeviceState where
@@ -32,7 +34,8 @@ instance ToJSON DeviceState where
     , "uploads" .= map UploadView s.uploads
     , "export" .= s.export
     , "edits" .= s.edits
-    , "admin" .= s.admin ]
+    , "admin" .= s.admin
+    , "units" .= s.units ]
 
 -- | How many uploads the state carries.
 recentUploads :: Int

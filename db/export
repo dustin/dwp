@@ -191,6 +191,13 @@ TABLES = [
     ("device_calls", """
         select c.* from dwp.main.device_calls c
         where c.device in (select device from dwp.main.rider_devices where rider = {r}) order by c.device, c.path"""),
+    # How the rider reads numbers (dwp #255): their own setting, and any a
+    # device of theirs made before it was linked.
+    ("display_units", """
+        select u.* from dwp.main.app_display_units u
+        where (u.kind = 'rider' and u.owner = {r})
+           or (u.kind = 'device' and u.owner in (select device from dwp.main.rider_devices where rider = {r}))
+        order by u.kind, u.owner"""),
 ]
 
 # The source table of each TABLES entry that a database may not have yet
@@ -201,7 +208,7 @@ OPTIONAL = {"recorder": "run_recorder", "pins": "pin_edits", "pin_edits": "pin_e
             "live_sessions": "live_sessions", "live_points": "live_points", "live_messages": "live_messages",
             "live_hints": "live_hints", "live_hint_receipts": "live_hint_receipts",
             "upload_log": "app_upload_log", "run_checks": "app_run_checks", "export_requests": "app_exports", "push_settings": "push_devices",
-            "push_asks": "push_asks", "device_calls": "device_calls"}
+            "push_asks": "push_asks", "device_calls": "device_calls", "display_units": "app_display_units"}
 
 
 def server_tables():
@@ -640,6 +647,8 @@ them (<code>stats</code>, JSON), checked against what the site computed.</dd>
 <dt>export_requests, push_settings, push_asks, device_calls</dt><dd>The exports asked for from the apps,
 the live run notifications each device signed up for and its "tell me when they're close" asks, and the
 calls each device made (<code>agent</code> names the app and its build).</dd>
+<dt>display_units</dt><dd>The units you picked to read numbers in (<code>units</code>, JSON: wind, speed,
+distance, temperature, height, clock and date): yours once a device is linked, a device's own before.</dd>
 <dt>activities, gear_kinds, activity_kinds</dt><dd>What can be ridden (<code>slug</code> is what
 <code>runs.activity</code> holds, <code>name</code> as the site shows it), the kinds of gear, and which
 gear kinds each activity takes. Only runs with <code>downwind</code> true count toward this page's
