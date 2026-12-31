@@ -41,7 +41,8 @@ import           Data.Traversable     (for)
 import           Database.SQLite3     (SQLData)
 import           Live.Feed            (Eta (..), Message (..), Session (..),
                                        active, etaOf, etaOver, sameWithin)
-import           Push.Conditions      (Picks, Side (..), announcements, kindKey,
+import           Push.Conditions      (Announce (..), Picks, Rating (..), Side (..),
+                                       announcements, kindKey,
                                        ratingOf)
 import           Push.Notice
 import           Store.Crews          (memberRows)

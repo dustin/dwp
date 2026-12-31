@@ -22,7 +22,7 @@
 -- Who hears it is each device's own pick per side ('heard').
 module Push.Conditions
   ( Side (..)
-  , sides
+  , allSides
   , sideKey
   , sideName
   , sideSpot
@@ -59,8 +59,8 @@ import           Data.Time       (LocalTime (..), NominalDiffTime, TimeOfDay (..
 data Side = Kihei | NorthShore
   deriving stock (Eq, Ord, Show, Enum, Bounded)
 
-sides :: [Side]
-sides = [minBound ..]
+allSides :: [Side]
+allSides = [minBound ..]
 
 -- | As the rating and the apps name it.
 sideKey :: Side -> Text
@@ -97,7 +97,7 @@ ratingOf = asObject >=> \o -> do
   pure Rating
     { at = timestamp t
     , dark = field "dark" r == Just (Bool True)
-    , scores = M.fromList [(s, fromMaybe 0 (field (sideKey s) r >>= number)) | s <- sides] }
+    , scores = M.fromList [(s, fromMaybe 0 (field (sideKey s) r >>= number)) | s <- allSides] }
   where
     number = \case
       Number n -> Just (toRealFloat n)
@@ -161,7 +161,7 @@ nothing = SideState 0 0 Nothing False
 announcements :: [Rating] -> [Announce]
 announcements = reverse . snd . foldl' step (initial, []) . ordered
   where
-    initial = (Nothing, M.fromList [(s, nothing) | s <- sides])
+    initial = (Nothing, M.fromList [(s, nothing) | s <- allSides])
     ordered = M.elems . M.fromList . map (\r -> (stamp r.at, r))
     stamp (Timestamp t) = t
     step ((lastAt, st), out) r
@@ -217,7 +217,7 @@ parsePicks o = case field "conditions" o of
   Nothing -> Right Nothing
   Just v -> do
     c <- orRefuse shape (asObject v)
-    Just . M.fromList . concat <$> traverse (pick c) sides
+    Just . M.fromList . concat <$> traverse (pick c) allSides
   where
     shape = "conditions is {kihei, ns}, each consider, good, really or off"
     pick c s = case field (sideKey s) c of
@@ -229,7 +229,7 @@ parsePicks o = case field "conditions" o of
 -- | To the apps, as they send it: every side, off when not picked.
 picksJson :: Picks -> [Pair]
 picksJson ps =
-  [ "conditions" .= Object (KM.fromList [(fromText (sideKey s), String (word (M.lookup s ps))) | s <- sides]) ]
+  [ "conditions" .= Object (KM.fromList [(fromText (sideKey s), String (word (M.lookup s ps))) | s <- allSides]) ]
   where
     word = \case
       Just 1 -> "consider"
