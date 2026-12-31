@@ -5,13 +5,14 @@
 -- was linked.
 module Store.DisplayUnits
   ( unitsOf
+  , unitsSet
   , setUnits
   ) where
 
 import           API.DisplayUnits (DisplayUnits, decodeUnits, defaults, encodeUnits)
 import           API.Types        (Device (..), Rider (..))
 import           API.Units        (Timestamp)
-import           Data.Maybe       (catMaybes, fromMaybe, listToMaybe)
+import           Data.Maybe       (catMaybes, fromMaybe, isJust, listToMaybe)
 import           Data.Text        (Text)
 import           Store.Db
 
@@ -39,10 +40,21 @@ stored c (Owner kind owner) =
 -- | The units the device shows: its rider's, else its own or its group's
 -- (set before it was linked), else the defaults.
 unitsOf :: Conn -> Device -> IO DisplayUnits
-unitsOf c who = do
+unitsOf c who = fromMaybe defaults <$> kept c who
+
+-- | Whether the device's person has a setting of their own (dwp #258): the
+-- defaults they picked read the same as none, and only none may be
+-- replaced by a choice a browser made before it was signed in.
+unitsSet :: Conn -> Device -> IO Bool
+unitsSet c who = isJust <$> kept c who
+
+-- | The setting the device reads, if anyone made one: its rider's, else its
+-- own or its group's.
+kept :: Conn -> Device -> IO (Maybe DisplayUnits)
+kept c who = do
   (rider, head') <- whoseIs c who
   found <- traverse (stored c) (maybe [] (pure . riderOwner) rider <> map deviceOwner [who, head'])
-  pure (fromMaybe defaults (listToMaybe (catMaybes found)))
+  pure (listToMaybe (catMaybes found))
 
 -- | Keep the device's choice where it reads it from: its rider's, or its
 -- group's head's.

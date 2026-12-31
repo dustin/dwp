@@ -803,11 +803,13 @@ spec = do
       r0 <- signedPost w secretA "/app/crews" []
       at ["state", "units", "wind"] (jsonBody r0) `shouldBe` Just (String "kn")
       at ["state", "units", "date"] (jsonBody r0) `shouldBe` Just (String "iso")
+      at ["state", "units_set"] (jsonBody r0) `shouldBe` Just (Bool False)
       r <- signedPost w secretA "/app/units" [("units", object ["wind" .= ("mph" :: Text), "distance" .= ("mi" :: Text)])]
       code r `shouldBe` 200
       at ["units", "wind"] (jsonBody r) `shouldBe` Just (String "mph")
       at ["units", "speed"] (jsonBody r) `shouldBe` Just (String "kmh") -- left out: the default
       at ["state", "units", "distance"] (jsonBody r) `shouldBe` Just (String "mi")
+      at ["state", "units_set"] (jsonBody r) `shouldBe` Just (Bool True)
       -- linked, the rider has no setting yet: the one made before carries over
       link w secretA
       r2 <- signedPost w secretA "/app/crews" []
@@ -818,6 +820,11 @@ spec = do
       r3 <- signedPost w secretB "/app/crews" []
       at ["state", "units", "wind"] (jsonBody r3) `shouldBe` Just (String "kmh")
       at ["state", "units", "distance"] (jsonBody r3) `shouldBe` Just (String "km")
+      -- picking the defaults is a setting too (dwp #258): a browser mustn't replace it
+      _ <- signedPost w secretB "/app/units" [("units", object [])]
+      r4 <- signedPost w secretA "/app/crews" []
+      at ["state", "units", "wind"] (jsonBody r4) `shouldBe` Just (String "kn")
+      at ["state", "units_set"] (jsonBody r4) `shouldBe` Just (Bool True)
       page <- jsonBody <$> getAuth w "/backend/table/display_units"
       at ["rows", "0", "kind"] page `shouldBe` Just (String "device")
       at ["rows", "1", "kind"] page `shouldBe` Just (String "rider")

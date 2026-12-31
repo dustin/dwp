@@ -118,14 +118,15 @@ export async function call(route, fields = {}) {
 // A linked browser reads in its person's units: what the API keeps is
 // taken here for the next page (this one stays as it was drawn). A choice
 // this browser made that hasn't reached the API yet goes first, and so
-// does one made before signing in, when the person has none of their own.
-// (units.js is loaded only then: it brings d3 with it.)
+// does one made before signing in, when the person has none of their own
+// (units_set false: dwp #258, since defaults they picked elsewhere read
+// the same as none). (units.js is loaded only then: it brings d3 with it.)
 async function followUnits(state) {
   if (!state?.units || state.account?.status !== 'linked') return;
   const { isDefault, load, save } = await import('./units.js');
   const unsent = localStorage.getItem(UNITS_UNSENT);
   const here = load();
-  if (unsent || (isDefault(state.units) && !isDefault(here))) {
+  if (unsent || (state.units_set === false && !isDefault(here))) {
     sendUnits(unsent ? JSON.parse(unsent) : here);
     return;
   }
