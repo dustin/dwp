@@ -1,4 +1,6 @@
+#if canImport(Compression)
 import Compression
+#endif
 import XCTest
 @testable import DwpFeed
 
@@ -12,6 +14,8 @@ final class MotionLogTests: XCTestCase {
         XCTAssertEqual(MotionLog.crc32(Data("123456789".utf8)), 0xCBF4_3926)
     }
 
+    // Linux (CI's DwpFeed job) has no Compression: only the rows and CRC there.
+    #if canImport(Compression)
     /// A member is a gzip header, raw deflate of the rows, then CRC and size.
     func testGzipMember() throws {
         let text = MotionLog.header + String(repeating: MotionLog.row(t: 1, [1, 2, 3, 4, 5, 6, 7, 8, 9]), count: 500)
@@ -47,4 +51,5 @@ final class MotionLogTests: XCTestCase {
         XCTAssertEqual(first + rowMember.count, b.bytes)
         XCTAssertEqual(try Data(contentsOf: url).prefix(headerMember.count), headerMember)
     }
+    #endif
 }
