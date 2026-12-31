@@ -24,8 +24,12 @@ final class MotionCapture: @unchecked Sendable {
     private var task: Task<String, Never>?
     private var session: String?
 
+    /// The same folder as Recorder.journals, which is main-actor isolated (start() isn't).
+    static let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("journals", isDirectory: true)
+
     static func url(_ session: String) -> URL {
-        Recorder.journals.appendingPathComponent("\(session).motion.csv.gz")
+        dir.appendingPathComponent("\(session).motion.csv.gz")
     }
 
     /// Start capturing for the run, once its workout session is running.
@@ -109,7 +113,7 @@ final class MotionCapture: @unchecked Sendable {
         let s = WCSession.default
         guard WCSession.isSupported(), s.activationState == .activated else { return }
         let fm = FileManager.default
-        let files = (try? fm.contentsOfDirectory(at: Recorder.journals, includingPropertiesForKeys: nil)) ?? []
+        let files = (try? fm.contentsOfDirectory(at: Self.dir, includingPropertiesForKeys: nil)) ?? []
         let busy = { () -> String? in self.lock.lock(); defer { self.lock.unlock() }; return self.session }()
         for f in files where f.lastPathComponent.hasSuffix(".motion.csv.gz") {
             let id = String(f.lastPathComponent.dropLast(".motion.csv.gz".count))
