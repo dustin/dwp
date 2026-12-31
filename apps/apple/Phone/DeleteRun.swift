@@ -66,7 +66,7 @@ struct RecentlyDeletedSection: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(r.title)
-                            Text("\(RunText.day(r.start)) \(RunText.clock(r.start)) · \(String(format: "%.1f km", r.distanceKm)) · \(RunText.duration(r.durationSec))")
+                            Text("\(RunText.day(r.start)) \(RunText.clock(r.start)) · \(Units.current.distanceKm(r.distanceKm, 1)) · \(RunText.duration(r.durationSec))")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()

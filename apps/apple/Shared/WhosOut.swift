@@ -299,14 +299,14 @@ enum OutText {
     static func line(_ r: OutRow) -> String {
         if r.ended { return replayed(r, "\(r.place) · \(age(r.age)) ago") }
         var parts = [replay(r), r.place].compactMap { $0 }
-        if let s = r.speed { parts.append(String(format: "%.0f km/h", s * 3.6)) }
+        if let s = r.speed { parts.append(Units.current.speedWhole(s * 3.6)) }
         if r.age > 60 { parts.append("\(age(r.age)) ago") }
         return parts.joined(separator: " · ")
     }
 
     static func facts(_ r: OutRow) -> String {
         var out: [String] = []
-        if let s = r.speed, !r.ended { out.append(String(format: "%.0f km/h", s * 3.6)) }
+        if let s = r.speed, !r.ended { out.append(Units.current.speedWhole(s * 3.6)) }
         if let hr = r.hr { out.append("HR \(hr)") }
         if let m = r.minutesOut { out.append("\(m) min out") }
         if let f = r.foil { out.append(f) }

@@ -74,7 +74,7 @@ struct SwellForecastSection: View {
         ForEach(swell.days) { d in
             HStack(spacing: 6) {
                 Text(FeedTime.weekday(d.day, now: now)).frame(width: 44, alignment: .leading)
-                Text("\(Int(d.hs.rounded())) ft")
+                Text("\(Units.current.heightWhole(d.hs))")
                     .fontWeight(d.hs >= big ? .bold : .regular)
                     .foregroundStyle(d.hs >= big ? headsUpColor : .primary)
                 Text("@ \(Int(d.tp.rounded())) s").foregroundStyle(.secondary)

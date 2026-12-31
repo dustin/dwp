@@ -340,9 +340,11 @@ public struct GearCard: Sendable, Identifiable {
         switch unit {
         case .count: return grouped(v)
         case .duration: return v >= 36000 ? "\(grouped(v / 3600)) h" : clock(v)
-        case .km: return v >= 100 ? "\(grouped(v)) km" : String(format: "%.1f km", v)
-        case .meters: return v >= 1000 ? String(format: "%.2f km", v / 1000) : "\(Int(v.rounded())) m"
-        case .kmh: return String(format: "%.1f km/h", v)
+        case .km:
+            let u = Units.current, d = u.distanceOf(v * 1000)
+            return d >= 100 ? "\(grouped(d)) \(u.distanceLabel)" : u.distanceKm(v, 1)
+        case .meters: return Units.current.distance(v)
+        case .kmh: return Units.current.speed(v)
         case .pace:
             guard v > 0 else { return "—" }
             let s = Int((3600 / v).rounded())

@@ -239,7 +239,7 @@ struct CompareView: View {
         guard let v = row.value(r) else { return "—" }
         switch row.label {
         case "Time", "Course": return RunText.duration(v)
-        case "Distance", "On foil": return String(format: "%.1f km", v)
+        case "Distance", "On foil": return Units.current.distanceKm(v, 1)
         case "Best km": return RunText.pace(kmh: v)
         case "Max": return String(format: "%.1f", v)
         default: return "\(Int(v.rounded()))"

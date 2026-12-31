@@ -171,6 +171,8 @@ public enum FeedTime {
     /// "14:00", Hawaii time, 24-hour. A stamp already in Hawaii time is
     /// read straight off the string.
     public static func clock(_ s: String) -> String {
+        // the person's 12-hour clock (dwp #255)
+        if Units.current.clock == "12" { return date(s).map { Units.current.clock($0.timeIntervalSince1970) } ?? "" }
         if s.hasSuffix("-10:00"), s.utf8.count >= 16, fast(s) != nil {
             let u = Array(s.utf8)
             return String(decoding: u[11..<16], as: UTF8.self)

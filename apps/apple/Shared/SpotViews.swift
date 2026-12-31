@@ -312,7 +312,7 @@ struct StationCard: View {
                     HStack(alignment: .center) {
                         HStack(alignment: .firstTextBaseline, spacing: 2) {
                             Text(kn(s.avg)).font(.system(size: 34, weight: .semibold, design: .rounded))
-                            Text("kn").font(.footnote).foregroundStyle(.secondary)
+                            Text(windUnit()).font(.footnote).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 4)
                         WindDial(from: s.dir, color: classColor(s.windClass))
@@ -365,7 +365,7 @@ struct NowSection: View {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(alignment: .firstTextBaseline, spacing: 2) {
                             Text(kn(lead.avg)).font(.system(size: 44, weight: .semibold, design: .rounded))
-                            Text("kn").foregroundStyle(.secondary)
+                            Text(windUnit()).foregroundStyle(.secondary)
                         }
                         Text(gustLine(lead)).font(.footnote)
                     }
@@ -448,7 +448,7 @@ struct ForecastSection: View {
             .frame(height: 16)
         }
         if let w = forecast.window {
-            Text("Rideable \(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), peak ~\(kn(w.peak)) kn\(peakDir(w).map { " \($0)°" } ?? "")")
+            Text("Rideable \(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), peak ~\(kn(w.peak)) \(windUnit())\(peakDir(w).map { " \($0)°" } ?? "")")
                 .font(.footnote.weight(.semibold))
         } else if !forecast.hours.isEmpty {
             Text("Not rideable for the rest of today").font(.footnote)
@@ -460,12 +460,12 @@ struct ForecastSection: View {
                 HStack {
                     Text(FeedTime.weekday(a.day, now: now)).font(.footnote)
                     Spacer()
-                    Text("\(kn(a.avg)) kn \(a.dir)°").font(.footnote)
+                    Text("\(kn(a.avg)) \(windUnit()) \(a.dir)°").font(.footnote)
                     ClassBadge(a.windClass)
                 }
             }
         }
-        Text("Typically within \(kn(forecast.typicalError)) kn of the forecast")
+        Text("Typically within \(kn(forecast.typicalError)) \(windUnit()) of the forecast")
             .font(.caption2).foregroundStyle(.secondary)
     }
 }
@@ -487,14 +487,14 @@ struct DaySection: View {
                 Text(FeedTime.weekday(day.day, now: now)).font(.footnote.weight(.semibold))
                 Spacer()
                 if let a = day.afternoon {
-                    Text("\(kn(a.avg)) kn \(a.dir)°").font(.footnote)
+                    Text("\(kn(a.avg)) \(windUnit()) \(a.dir)°").font(.footnote)
                     ClassBadge(a.windClass)
                 }
             }
             ClassStrip(hours: day.hours)
             if let w = day.window {
                 let d = day.hours.first { $0.ts == w.peakAt }?.dir
-                Text("\(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), peak ~\(kn(w.peak)) kn\(d.map { " \($0)°" } ?? "")")
+                Text("\(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), peak ~\(kn(w.peak)) \(windUnit())\(d.map { " \($0)°" } ?? "")")
                     .font(.caption2)
             } else {
                 Text("Not rideable").font(.caption2).foregroundStyle(.secondary)
@@ -557,7 +557,7 @@ struct TideSection: View {
             Text("Tide").font(.headline)
             Spacer()
             if let h {
-                Text("\(ft(h.ft)) ft \(h.rising ? "↑ rising" : "↓ falling")").font(.footnote)
+                Text("\(Units.current.height(h.ft)) \(h.rising ? "↑ rising" : "↓ falling")").font(.footnote)
             } else {
                 Text("No prediction").font(.footnote).foregroundStyle(.secondary)
             }
@@ -572,7 +572,7 @@ struct TideSection: View {
             HStack {
                 Text(t.high ? "High" : "Low").font(.footnote)
                 Spacer()
-                Text("\(FeedTime.clock(t.ts))  \(ft(t.ft)) ft").font(.footnote)
+                Text("\(FeedTime.clock(t.ts))  \(Units.current.height(t.ft))").font(.footnote)
             }
         }
     }
@@ -580,7 +580,7 @@ struct TideSection: View {
     /// "Enough water until 16:20" / "Too shallow until 23:29" (1.5 ft).
     func enoughLine(enough: Double, height: Double) -> String {
         let change = tide.enoughChange.flatMap { c in FeedTime.date(c).flatMap { $0 > now ? c : nil } }
-        let level = "\(ft(enough)) ft"
+        let level = "\(Units.current.height(enough))"
         if height >= enough {
             return change.map { "Enough water (\(level)) until \(FeedTime.clock($0))" } ?? "Enough water (\(level))"
         }

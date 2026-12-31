@@ -115,7 +115,12 @@ public struct ClassBadge: View {
     }
 }
 
-public func kn(_ v: Double?) -> String { v.map { String(Int($0.rounded())) } ?? "–" }
+/// Wind in knots as the person reads it (dwp #255): "17" knots, "20" mph,
+/// "8.7" m/s; or "–". `windUnit()` is its label.
+public func kn(_ v: Double?) -> String { v.map { Units.current.windNum($0) } ?? "–" }
+
+/// The person's wind unit: "kn", "mph", "km/h" or "m/s".
+public func windUnit() -> String { Units.current.windLabel }
 
 /// Average and gust as the site writes wind: "14g20", or "14" without a gust.
 public func knGust(_ avg: Double?, _ gust: Double?) -> String { kn(avg) + (gust.map { "g\(kn($0))" } ?? "") }

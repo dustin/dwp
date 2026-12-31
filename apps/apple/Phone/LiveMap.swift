@@ -356,15 +356,15 @@ struct LiveMapView: View {
                 }
                 // Five equal columns, each a number over its unit: never wrapped.
                 HStack(spacing: 6) {
-                    num(st.speed.map { String(format: "%.1f", $0 * 3.6) }, "km/h")
-                    num(st.max5.map { String(format: "%.1f", $0 * 3.6) }, "max 5′")
+                    num(st.speed.map { Units.current.speedNum($0 * 3.6) }, Units.current.speedLabel)
+                    num(st.max5.map { Units.current.speedNum($0 * 3.6) }, "max 5′")
                     num(st.hr.map(String.init), "bpm")
-                    num(String(format: "%.1f", st.meters / 1000), "km")
+                    num(Units.fixed(Units.current.distanceOf(st.meters), 1), Units.current.distanceLabel)
                     num(Slot.clockText(st.seconds), "time")
                 }
                 if let me, let bearing {
-                    let km = Geo.meters(me.lat, me.lon, st.last.lat, st.last.lon) / 1000
-                    Text(String(format: "%.1f km %@ (%d°) of you", km, Geo.compass(bearing), Int(bearing.rounded())))
+                    let m = Geo.meters(me.lat, me.lon, st.last.lat, st.last.lon)
+                    Text(String(format: "%@ %@ (%d°) of you", Units.current.distanceRough(m), Geo.compass(bearing), Int(bearing.rounded())))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if t.isReplay {
@@ -442,16 +442,8 @@ struct LiveMapView: View {
         return st.age > LiveTrails.quiet ? "no signal for \(OutText.age(st.age))" : "\(OutText.age(st.age)) ago"
     }
 
-    static let clock = hst("HH:mm")
-    static let dayClock = hst("yyyy-MM-dd HH:mm")
-
-    private static func hst(_ format: String) -> DateFormatter {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "Pacific/Honolulu")
-        f.dateFormat = format
-        return f
-    }
+    static var clock: DateFormatter { Units.hawaii(Units.current.clockPattern) }
+    static var dayClock: DateFormatter { Units.hawaii(Units.current.dateTimePattern) }
 }
 
 /// The live map as a sheet, optionally centered on one rider (a tapped

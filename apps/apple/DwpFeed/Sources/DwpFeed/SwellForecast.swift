@@ -47,7 +47,7 @@ public struct SwellHour: Codable, Sendable, Hashable, Identifiable {
     public var id: String { t }
     public var date: Date? { FeedTime.date(t) }
     /// "15 ft @ 18 s"
-    public var line: String { "\(Int(hs.rounded())) ft @ \(Int(tp.rounded())) s" }
+    public var line: String { "\(Units.current.heightWhole(hs)) @ \(Int(tp.rounded())) s" }
 }
 
 public struct SwellDay: Codable, Sendable, Hashable, Identifiable {

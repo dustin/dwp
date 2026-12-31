@@ -129,7 +129,7 @@ struct WindComplication: View {
                 // In the picker, the spot on top so it's clear which one this is.
                 if entry.preview { Text(entry.spot.short).font(.system(size: 7, weight: .semibold)) }
                 Text(kn(lead?.avg)).font(.system(size: entry.preview ? 18 : 22, weight: .semibold, design: .rounded))
-                Text(lead?.dir.map { "\($0)°" } ?? "kn").font(.system(size: entry.preview ? 8 : 10))
+                Text(lead?.dir.map { "\($0)°" } ?? windUnit()).font(.system(size: entry.preview ? 8 : 10))
             }
         }
         .opacity(stale ? 0.5 : 1)
@@ -150,7 +150,7 @@ struct WindComplication: View {
         }
         // The direction curves along the corner.
         .widgetLabel {
-            Text("\(entry.preview ? entry.spot.short + " " : "")\(lead?.dir.map { "\($0)° \(Compass.name($0))" } ?? "kn")")
+            Text("\(entry.preview ? entry.spot.short + " " : "")\(lead?.dir.map { "\($0)° \(Compass.name($0))" } ?? windUnit())")
                 .foregroundStyle(classColor(lead?.windClass))
         }
         .opacity(stale ? 0.5 : 1)
@@ -280,7 +280,7 @@ struct PickComplication: View {
     var corner: some View {
         VStack(spacing: -2) {
             Text(window != nil ? (pick?.spot?.short ?? "–") : "–").font(.system(size: 15, weight: .bold, design: .rounded))
-            if let w = window { Text("\(kn(w.peak)) kn").font(.system(size: 11)) }
+            if let w = window { Text("\(kn(w.peak)) \(windUnit())").font(.system(size: 11)) }
         }
         .widgetLabel {
             Text(cornerLabel).foregroundStyle(color)
@@ -296,10 +296,10 @@ struct PickComplication: View {
         VStack(alignment: .leading, spacing: 1) {
             if let p = pick, let w = window, let label = p.label {
                 Text("Pick: \(label)").font(.headline).foregroundStyle(color)
-                Text("\(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)) ~\(kn(w.peak)) kn\(p.peakDir.map { " \($0)°" } ?? "")")
+                Text("\(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)) ~\(kn(w.peak)) \(windUnit())\(p.peakDir.map { " \($0)°" } ?? "")")
                     .font(.caption)
                 ForEach(p.others) { o in
-                    Text(o.window.map { "\(o.label) \(FeedTime.clock($0.from))–\(FeedTime.clock($0.to)) ~\(kn($0.peak)) kn" }
+                    Text(o.window.map { "\(o.label) \(FeedTime.clock($0.from))–\(FeedTime.clock($0.to)) ~\(kn($0.peak)) \(windUnit())" }
                          ?? "\(o.label): not rideable")
                         .font(.caption2).foregroundStyle(.secondary)
                 }
@@ -315,7 +315,7 @@ struct PickComplication: View {
         guard let p = pick, let w = window, let label = p.label else {
             return Text(pick?.dark == true ? "Dark" : "No pick today")
         }
-        return Text("Pick: \(label) \(hours) ~\(kn(w.peak)) kn")
+        return Text("Pick: \(label) \(hours) ~\(kn(w.peak)) \(windUnit())")
     }
 }
 

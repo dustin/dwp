@@ -31,13 +31,13 @@ enum UploadText {
         let f = DateFormatter()
         f.timeZone = FeedTime.hawaii
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
+        f.dateFormat = Units.current.datePattern
         return f.string(from: d)
     }
 
     static func facts(_ s: GPXSummary?) -> [String] {
         guard let s else { return [] }
-        var out = [String(format: "%.1f km", s.meters / 1000)]
+        var out = [Units.current.distanceKm(s.meters / 1000, 1)]
         if let d = s.duration { out.append("\(Int((d / 60).rounded())) min") }
         return out
     }
@@ -465,15 +465,15 @@ struct LocalStatsSection: View {
     var body: some View {
         Section {
             LabeledContent("Where", value: run.startBeach == run.endBeach ? run.startBeach : "\(run.startBeach) → \(run.endBeach)")
-            LabeledContent("Distance", value: String(format: "%.2f km", run.distanceKm))
+            LabeledContent("Distance", value: Units.current.distanceKm(run.distanceKm, 2))
             LabeledContent("Time", value: RunText.duration(run.durationSec))
             if let v = run.maxSpeedKmh { LabeledContent("Top speed", value: RunText.speed(v)) }
             if let v = run.bestKmKmh { LabeledContent("Best km", value: RunText.pace(kmh: v)) }
             if let v = run.courseSec { LabeledContent("Course", value: RunText.duration(v)) }
-            if let v = run.distanceOnFoil { LabeledContent("On foil", value: String(format: "%.2f km", v / 1000)) }
+            if let v = run.distanceOnFoil { LabeledContent("On foil", value: Units.current.distanceKm(v / 1000, 2)) }
             if let v = run.paddleUps { LabeledContent("Paddle-ups", value: "\(v)") }
             if let v = run.avgFoilingHr { LabeledContent("Foiling HR", value: String(format: "%.0f bpm", v)) }
-            if let v = run.maxDistanceFromLand { LabeledContent("From land", value: String(format: "%.1f km", v / 1000)) }
+            if let v = run.maxDistanceFromLand { LabeledContent("From land", value: Units.current.distanceKm(v / 1000, 1)) }
         } header: {
             Text("Stats")
         } footer: {
@@ -618,6 +618,9 @@ struct YouView: View {
                     yourData
                 }
                 Section("Settings") {
+                    NavigationLink { UnitsView() } label: {
+                        StatLink(title: "Units", detail: UnitsView.summary(runs.units))
+                    }.opens("units")
                     NavigationLink("Run screen") { RunScreenEditor() }.opens("run-screen")
                     NavigationLink("Rider colors") { RiderColorsEditor() }.opens("rider-colors")
                     NavigationLink("Map emoji") { MapEmojiEditor(rider: linkedRider) }.opens("map-emoji")

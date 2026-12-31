@@ -566,7 +566,7 @@ struct RiderStrip: View {
             let (v, u) = Geo.distance(Geo.meters(h.lat, h.lon, s.last.lat, s.last.lon))
             parts.append("\(v) \(u) \(Geo.compass(Geo.bearing(h.lat, h.lon, s.last.lat, s.last.lon)))")
         }
-        if let v = s.speed { parts.append("\(Int((v * 3.6).rounded())) km/h") }
+        if let v = s.speed { parts.append("\(Units.current.speedWhole(v * 3.6))") }
         return parts.joined(separator: " · ")
     }
 }
@@ -637,11 +637,12 @@ struct MessagesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editing: EscortMessage?
     @State private var composing = false
-    private static let hm: DateFormatter = {
+    private static var hm: DateFormatter {
         let f = DateFormatter()
-        f.dateFormat = "HH:mm"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = Units.current.clockPattern
         return f
-    }()
+    }
 
     var body: some View {
         List {

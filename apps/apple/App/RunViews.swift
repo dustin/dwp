@@ -648,7 +648,7 @@ struct RunSummaryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Run saved").font(.headline)
-                Text(String(format: "%.1f km", st.meters / 1000)).font(.system(size: 34, weight: .bold).monospacedDigit())
+                Text(Units.current.distanceKm(st.meters / 1000, 1)).font(.system(size: 34, weight: .bold).monospacedDigit())
                 Text(facts(rec, st)).font(.footnote).foregroundStyle(.secondary)
                 // the rest of its numbers: on foil, best km, foiling HR (#244)
                 if let u = uploads.log[id] { RunStatsCard(upload: u) }
@@ -680,7 +680,7 @@ struct RunSummaryView: View {
     private func facts(_ rec: RunRecord?, _ st: RunStats) -> String {
         var out: [String] = []
         if let rec, let end = rec.ended { out.append(Slot.clockText(end - rec.header.started)) }
-        if let b = st.best { out.append(String(format: "top %.1f km/h", b * 3.6)) }
+        if let b = st.best { out.append("top " + Units.current.speed(b * 3.6)) }
         let beats = rec?.beats.map(\.bpm) ?? []
         if !beats.isEmpty { out.append("avg HR \(Int((beats.reduce(0, +) / Double(beats.count)).rounded()))") }
         return out.joined(separator: " · ")
@@ -708,7 +708,7 @@ struct RecentRuns: View {
                 NavigationLink { RecentRunView(upload: u) } label: {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(u.fileName.replacingOccurrences(of: ".gpx", with: "")).font(.footnote.bold())
-                        Text(([u.summary.map { String(format: "%.1f km", $0.meters / 1000) }]
+                        Text(([u.summary.map { Units.current.distanceKm($0.meters / 1000, 1) }]
                               + [u.summary?.duration.map { "\(Int(($0 / 60).rounded())) min" }])
                             .compactMap { $0 }.joined(separator: " · "))
                             .font(.caption2).foregroundStyle(.secondary)

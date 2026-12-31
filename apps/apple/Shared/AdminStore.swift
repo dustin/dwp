@@ -201,7 +201,7 @@ enum AdminTime {
     static func show(_ d: Date) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = Calendar.current.isDateInToday(d) ? "HH:mm" : "yyyy-MM-dd HH:mm"
+        f.dateFormat = Calendar.current.isDateInToday(d) ? Units.current.clockPattern : Units.current.dateTimePattern
         return f.string(from: d)
     }
 }

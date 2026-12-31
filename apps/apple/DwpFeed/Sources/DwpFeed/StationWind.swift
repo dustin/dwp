@@ -30,8 +30,7 @@ public struct WindReading: Sendable, Equatable {
     /// "19g27 kn 356°", nil without speeds.
     public var short: String? {
         guard let a = wavg, let g = wgust else { return nil }
-        let d = wdir.map { " \(Int($0.rounded()) % 360)°" } ?? ""
-        return String(format: "%.0fg%.0f kn", a, g) + d
+        return Units.current.wind(a, g, wdir)
     }
 }
 

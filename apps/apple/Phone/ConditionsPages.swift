@@ -325,9 +325,9 @@ struct WindHistoryView: View {
                         .foregroundStyle(color)
                         .rotationEffect(.degrees(dir))
                 }
-                Text(String(format: "%.0f", r.wavg ?? 0)).font(.system(size: 34, weight: .semibold))
-                    + Text(" kn").font(.title3).foregroundColor(.secondary)
-                    + Text(r.wgust.map { String(format: " g%.0f", $0) } ?? "").font(.title2.weight(.semibold))
+                Text(kn(r.wavg ?? 0)).font(.system(size: 34, weight: .semibold))
+                    + Text(" " + windUnit()).font(.title3).foregroundColor(.secondary)
+                    + Text(r.wgust.map { " g\(kn($0))" } ?? "").font(.title2.weight(.semibold))
                 if let dir = r.wdir {
                     Text("\(Compass.name(Int(dir.rounded()))) \(Int(dir.rounded()) % 360)°").font(.title3).foregroundStyle(.secondary)
                 }

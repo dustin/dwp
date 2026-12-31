@@ -26,7 +26,7 @@ struct PickView: View {
                         .foregroundStyle(.orange)
                 }
                 HStack(spacing: 4) {
-                    Text("~\(kn(w.peak)) kn\(p.peakDir.map { " \($0)°" } ?? "")")
+                    Text("~\(kn(w.peak)) \(windUnit())\(p.peakDir.map { " \($0)°" } ?? "")")
                     ClassBadge(p.peakClass)
                 }
                 .font(.footnote)
@@ -55,7 +55,7 @@ struct OtherLine: View {
 
     @ViewBuilder private var line: some View {
         if let w = option.window {
-            Text("\(option.label) \(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), ~\(kn(w.peak)) kn")
+            Text("\(option.label) \(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), ~\(kn(w.peak)) \(windUnit())")
                 .font(.footnote).foregroundStyle(.secondary)
         } else {
             Text("\(option.label): not rideable").font(.footnote).foregroundStyle(.secondary)

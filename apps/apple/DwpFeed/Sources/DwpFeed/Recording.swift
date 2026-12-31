@@ -671,7 +671,7 @@ public struct LiveRoute: Codable, Sendable, Equatable {
     /// The live map's flag for a rider off it: "Off course 230 m left · Pailolo Channel".
     public var offWords: String? {
         guard state == "off" else { return nil }
-        let far = edge_m >= 1000 ? String(format: "%.1f km", edge_m / 1000) : "\(Int(edge_m.rounded())) m"
+        let far = Units.current.distanceRough(edge_m)
         return "Off course \(far)" + (side.map { " \($0)" } ?? "") + " · \(name)"
     }
 

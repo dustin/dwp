@@ -158,7 +158,8 @@ struct DataExportView: View {
         if let s = e.size { bits.append(ByteCountFormatter.string(fromByteCount: Int64(s), countStyle: .file)) }
         if let x = e.expires {
             let f = DateFormatter()
-            f.dateFormat = "yyyy-MM-dd HH:mm"
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = Units.current.dateTimePattern
             bits.append("link works until \(f.string(from: Date(timeIntervalSince1970: x)))")
         }
         return bits.joined(separator: " · ")

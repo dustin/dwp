@@ -50,19 +50,19 @@ struct RunStatsCard: View {
     /// Label and value, the foiling ones only when it foiled.
     static func rows(_ r: RunSummary) -> [(String, String)] {
         var out: [(String, String)] = [("Time", RunStatsText.duration(r.durationSec)),
-                                       ("Distance", String(format: "%.2f km", r.distanceKm))]
+                                       ("Distance", Units.current.distanceKm(r.distanceKm, 2))]
         if let m = r.distanceOnFoil, m > 0 {
-            out.append(("On foil", String(format: "%.2f km", m / 1000)))
+            out.append(("On foil", Units.current.distanceKm(m / 1000, 2)))
             if let s = r.durationOnFoil, s > 0 {
                 let kmh = m / s * 3.6
-                out.append(("Foiling avg", String(format: "%.1f km/h", kmh)))
+                out.append(("Foiling avg", Units.current.speed(kmh)))
                 out.append(("Foiling pace", RunStatsText.pace(kmh: kmh) + " /km"))
             }
         }
         if let b = r.bestKmKmh { out.append(("Best km", RunStatsText.pace(kmh: b))) }
-        if let x = r.maxSpeedKmh { out.append(("Max", String(format: "%.1f km/h", x))) }
+        if let x = r.maxSpeedKmh { out.append(("Max", Units.current.speed(x))) }
         if let n = r.paddleUps, r.distanceOnFoil ?? 0 > 0 { out.append(("Paddle ups", "\(n)")) }
-        if let s = r.longestSegment { out.append(("Longest up", String(format: "%.2f km", s / 1000))) }
+        if let s = r.longestSegment { out.append(("Longest up", Units.current.distanceKm(s / 1000, 2))) }
         if let hr = r.avgFoilingHr { out.append(("Foiling HR", "\(Int(hr.rounded()))")) }
         if let hr = r.minFoilingHr { out.append(("Min foiling HR", "\(Int(hr.rounded()))")) }
         return out

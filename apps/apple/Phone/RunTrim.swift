@@ -127,7 +127,7 @@ struct TrimSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(trim.trimmed
-                 ? "Trimmed \(RunText.duration(trim.seconds)) · \(String(format: "%.2f km", trim.distance / 1000))"
+                 ? "Trimmed \(RunText.duration(trim.seconds)) · \(Units.current.distanceKm(trim.distance / 1000, 2))"
                  : "Not trimmed")
                 .font(.title3.bold())
             VStack(alignment: .leading, spacing: 4) {

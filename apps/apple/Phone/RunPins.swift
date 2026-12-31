@@ -180,7 +180,7 @@ struct PinSheet: View {
                                 Button("Reset") { shift = 0 }.font(.footnote.bold()).buttonStyle(.borderless)
                             }
                             Spacer()
-                            Text(at.map { String(format: "%.1f km · ", $0.distance / 1000) + RunText.speed($0.speed) } ?? "")
+                            Text(at.map { Units.current.distanceKm($0.distance / 1000, 1) + " · " + RunText.speed($0.speed) } ?? "")
                         }
                         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
                     } header: { Text(onTrack ? "Move along the track" : "Time") } footer: {

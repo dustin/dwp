@@ -60,7 +60,7 @@ public struct LiveFeed: Codable, Sendable {
             guard let d else { return nil }
             var bits = ["→ \(d.name)"]
             if let e {
-                bits.append(String(format: "%.1f km", e.km))
+                bits.append(Units.current.distanceKm(e.km, 1))
                 if let m = e.minutes {
                     bits.append(m < 60 ? "\(m) min" : "\(m / 60) h \(m % 60) min")
                 } else {

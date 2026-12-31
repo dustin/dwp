@@ -150,7 +150,7 @@ private struct LiveReadout: View {
     var body: some View {
         let quiet = !trail.finished && stats.age > LiveTrails.quiet
         Text(([quiet ? "No signal for \(OutText.age(stats.age))" : "Updated \(OutText.age(stats.age)) ago",
-               trail.finished ? nil : stats.speed.map { String(format: "%.1f km/h", $0 * 3.6) },
+               trail.finished ? nil : stats.speed.map { Units.current.speed($0 * 3.6) },
                stats.hr.map { "\($0) bpm" }] as [String?]).compactMap { $0 }.joined(separator: " · "))
             .font(.caption.monospacedDigit())
             .padding(.horizontal, 8).padding(.vertical, 4)
@@ -405,14 +405,14 @@ enum LiveRunText {
 
     /// So far, to go, ETA; speed now, average, max of the last 5 min, heart rate.
     static func cards(_ t: LiveTrails.Trail, _ st: LiveTrails.Stats, now: Double) -> [(String, String)] {
-        var c: [(String, String)] = [("So far", String(format: "%.1f km", st.meters / 1000))]
+        var c: [(String, String)] = [("So far", Units.current.distanceKm(st.meters / 1000, 1))]
         if !t.finished, let e = t.eta {
-            c.append(("To go", String(format: "%.1f km", e.km)))
+            c.append(("To go", Units.current.distanceKm(e.km, 1)))
             if let m = e.minutes { c.append(("ETA", RunText.clock(Date(timeIntervalSince1970: now + Double(m) * 60)))) }
         }
-        if !t.finished, let v = st.speed { c.append(("Speed", String(format: "%.1f km/h", v * 3.6))) }
-        if st.seconds > 0 { c.append(("Avg", String(format: "%.1f km/h", st.meters / st.seconds * 3.6))) }
-        if let v = st.max5 { c.append(("Max 5′", String(format: "%.1f km/h", v * 3.6))) }
+        if !t.finished, let v = st.speed { c.append(("Speed", Units.current.speed(v * 3.6))) }
+        if st.seconds > 0 { c.append(("Avg", Units.current.speed(st.meters / st.seconds * 3.6))) }
+        if let v = st.max5 { c.append(("Max 5′", Units.current.speed(v * 3.6))) }
         if let hr = st.hr { c.append(("HR", "\(hr)")) }
         return c
     }

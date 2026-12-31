@@ -203,7 +203,7 @@ struct RunsTab: View {
     private func totals(_ shown: [RunSummary]) -> some View {
         let t = RunTotals(shown)
         return HStack {
-            Text("\(t.runs) of \(all.count) runs · \(String(format: "%.0f km", t.km)) · \(RunText.duration(t.seconds))")
+            Text("\(t.runs) of \(all.count) runs · \(Units.current.distanceKm(t.km, 0)) · \(RunText.duration(t.seconds))")
                 .monospacedDigit()
             Spacer()
             Button("Clear all") { filter = RunFilter() }.buttonStyle(.borderless)
@@ -289,7 +289,7 @@ struct RunRow: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
-                Text(String(format: "%.1f km", run.distanceKm)).font(.headline).monospacedDigit()
+                Text(Units.current.distanceKm(run.distanceKm, 1)).font(.headline).monospacedDigit()
                 Text(RunText.duration(run.durationSec)).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
                 if let c = run.courseSec {
                     Text((best ? "🏆 " : "") + "course " + RunText.duration(c))
@@ -313,13 +313,12 @@ enum RunText {
         return f
     }
 
-    private static let dayF = formatter("EEE yyyy-MM-dd")
-    private static let clockF = formatter("HH:mm")
-    private static let secondsF = formatter("HH:mm:ss")
+    private static let weekdayF = formatter("EEE")
 
-    static func day(_ d: Date) -> String { dayF.string(from: d) }
-    static func clock(_ d: Date) -> String { clockF.string(from: d) }
-    static func clockSeconds(_ d: Date) -> String { secondsF.string(from: d) }
+    // In the person's units (dwp #255), Hawaii time.
+    static func day(_ d: Date) -> String { "\(weekdayF.string(from: d)) \(Units.current.date(d.timeIntervalSince1970))" }
+    static func clock(_ d: Date) -> String { Units.current.clock(d.timeIntervalSince1970) }
+    static func clockSeconds(_ d: Date) -> String { Units.current.clockSeconds(d.timeIntervalSince1970) }
 
     /// 54:47, or 1:02:05 past an hour.
     static func duration(_ s: Double) -> String {
@@ -328,7 +327,7 @@ enum RunText {
             : String(format: "%d:%02d", t / 60, t % 60)
     }
 
-    static func speed(_ kmh: Double?) -> String { kmh.map { String(format: "%.1f km/h", $0) } ?? "—" }
+    static func speed(_ kmh: Double?) -> String { kmh.map { Units.current.speed($0) } ?? "—" }
 
     /// A speed's pace, bare m:ss (per km).
     static func pace(kmh: Double?) -> String {
@@ -342,7 +341,8 @@ enum RunText {
         return String(format: "%d:%02d", s / 60, s % 60)
     }
 
-    static func km(_ meters: Double?) -> String { meters.map { String(format: "%.2f km", $0 / 1000) } ?? "—" }
+    /// "7.90 km", "850 m", "4.91 mi": the person's distance unit.
+    static func km(_ meters: Double?) -> String { meters.map { Units.current.distance($0) } ?? "—" }
 
     static func ago(_ d: Date, now: Date) -> String {
         let s = max(0, now.timeIntervalSince(d))

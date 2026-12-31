@@ -15,6 +15,40 @@ final class SharedCasesTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
+    func testUnits() throws {
+        let doc = try testcase("units.json")
+        let rule = try XCTUnwrap(doc["rule"] as? [String: Any])
+        XCTAssertEqual(rule["choices"] as? [String: [String]], Units.choices)
+        XCTAssertEqual(rule["defaults"] as? [String: String], Units.defaults)
+        XCTAssertEqual(rule["wind_per_kn"] as? [String: Double], Units.windPerKn)
+        XCTAssertEqual(rule["speed_per_kmh"] as? [String: Double], Units.speedPerKmh)
+        XCTAssertEqual(rule["distance_unit_m"] as? [String: Double], Units.distanceUnitM)
+        XCTAssertEqual(rule["height_per_ft"] as? [String: Double], Units.heightPerFt)
+        XCTAssertEqual(rule["labels"] as? [String: [String: String]], Units.labels)
+        let cases = try XCTUnwrap(doc["cases"] as? [[String: Any]])
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let name = c["name"] as! String
+            let u = Units.from(c["prefs"] as! [String: String])
+            let input = (c["input"] as! [Any]).map { ($0 as? NSNumber)?.doubleValue }
+            let got: String
+            switch c["fn"] as! String {
+            case "wind": got = u.wind(input[0]!, input[1]!, input[2])
+            case "windValue": got = u.windValue(input[0]!)
+            case "speed": got = u.speed(input[0]!)
+            case "distance": got = u.distance(input[0]!)
+            case "distanceRough": got = u.distanceRough(input[0]!)
+            case "pace": got = u.pace(input[0]!)
+            case "temperature": got = u.temperature(input[0]!)
+            case "height": got = u.height(input[0]!)
+            case "clock": got = u.clock(input[0]!)
+            case "date": got = u.date(input[0]!)
+            default: XCTFail("\(name): no \(c["fn"]!)"); continue
+            }
+            XCTAssertEqual(got, c["expect"] as! String, name)
+        }
+    }
+
     func testFoilIslands() throws {
         let doc = try testcase("foil-islands.json")
         let rule = try XCTUnwrap(doc["rule"] as? [String: Double])

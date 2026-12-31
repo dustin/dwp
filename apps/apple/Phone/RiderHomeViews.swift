@@ -188,7 +188,7 @@ struct HomeCalendarView: View {
                         NavigationLink { RunPageView(id: r.id) } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("\(r.startBeach) → \(r.endBeach)").font(.headline)
-                                Text([RunText.clock(r.start), String(format: "%.1f km", r.distanceKm), RunText.duration(r.durationSec)]
+                                Text([RunText.clock(r.start), Units.current.distanceKm(r.distanceKm, 1), RunText.duration(r.durationSec)]
                                     .joined(separator: " · "))
                                     .font(.footnote).foregroundStyle(.secondary)
                             }

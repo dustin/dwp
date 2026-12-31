@@ -179,7 +179,7 @@ struct RunPageView: View {
     }
 
     private func deleteQuestion(_ r: RunSummary) -> String {
-        "Delete \(RunText.day(r.start)) \(RunText.clock(r.start)), \(String(format: "%.1f km", r.distanceKm)), \(RunText.duration(r.durationSec))?"
+        "Delete \(RunText.day(r.start)) \(RunText.clock(r.start)), \(Units.current.distanceKm(r.distanceKm, 1)), \(RunText.duration(r.durationSec))?"
     }
 
     private func title(_ r: RunSummary) -> String {
@@ -312,7 +312,7 @@ private struct AtAGlance: View {
     private var rows: [[(String, String)]] {
         let hrs = recorded.compactMap(\.hr)
         var run1: [(String, String)] = [("Time", RunText.duration(run.durationSec)),
-                                        ("Distance", String(format: "%.2f km", run.distanceKm))]
+                                        ("Distance", Units.current.distanceKm(run.distanceKm, 2))]
         if let c = run.courseSec { run1.append((best ? "Course 🏆" : "Course", RunText.duration(c))) }
         var speed: [(String, String)] = [("Max", RunText.speed(run.maxSpeedKmh)), ("Best km", RunText.pace(kmh: run.bestKmKmh))]
         if show.foil, let f = run.onFoilFraction { speed.append(("On foil", String(format: "%.0f%%", f * 100))) }
@@ -533,14 +533,14 @@ private struct SegmentList: View {
     }
 
     static func meters(_ m: Double) -> String {
-        m < 1000 ? String(format: "%.0f m", m) : String(format: "%.2f km", m / 1000)
+        Units.current.distance(m)
     }
 
     static func detail(_ s: RunDetail.Segment) -> String {
         var bits: [String] = []
         if let l = s.landAvg { bits.append("land " + meters(l)) }
         if let h = s.hrAvg { bits.append("HR \(Int(h.rounded()))") }
-        if let v = s.speedAvg { bits.append(RunText.pace(kmh: v) + "/km") }
+        if let v = s.speedAvg { bits.append(Units.current.pace(v)) }
         return bits.joined(separator: " · ")
     }
 }
@@ -1138,11 +1138,11 @@ private struct ScrubNumbers: View {
         HStack(alignment: .firstTextBaseline) {
             number(p.map { RunText.duration($0.t - first) } ?? "—", "")
             Spacer()
-            number(p?.speed.map { String(format: "%.1f", $0) } ?? "—", "km/h")
+            number(p?.speed.map { Units.current.speedNum($0) } ?? "—", Units.current.speedLabel)
             Spacer()
             number(p?.hr.map { "\(Int($0))" } ?? "—", "bpm")
             Spacer()
-            number(p.map { String(format: "%.2f", $0.distance / 1000) } ?? "—", "km")
+            number(p.map { Units.fixed(Units.current.distanceOf($0.distance), 2) } ?? "—", Units.current.distanceLabel)
         }
         .monospacedDigit()
         if let d = p?.distanceToLand {

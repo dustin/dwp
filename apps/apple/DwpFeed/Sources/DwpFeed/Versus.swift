@@ -107,15 +107,15 @@ public struct VersusRow: Sendable, Identifiable {
         guard let v, v.isFinite else { return "–" }
         switch unit {
         case .count: return GearCard.text(v, .count)
-        case .km: return "\(GearCard.text(v, .count)) km"
-        case .km1: return String(format: "%.1f km", v)
+        case .km: return "\(GearCard.text(Units.current.distanceOf(v * 1000), .count)) \(Units.current.distanceLabel)"
+        case .km1: return Units.current.distanceKm(v, 1)
         case .hours: return "\(GearCard.text(v, .count)) h"
-        case .kmh: return String(format: "%.1f km/h", v)
+        case .kmh: return Units.current.speed(v)
         case .percent: return String(format: "%.0f%%", v * 100)
         case .bpm: return "\(Int(v.rounded())) bpm"
         case .decimal: return String(format: "%.1f", v)
         case .knots: return String(format: "%.0f kn", v)
-        case .segmentKm: return String(format: "%.1f km", v / 1000)
+        case .segmentKm: return Units.current.distanceKm(v / 1000, 1)
         }
     }
 

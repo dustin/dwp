@@ -23,6 +23,11 @@ final class Runs: ObservableObject {
     /// This device is linked to an admin rider (the state's `admin`): the
     /// You page shows the admin controls. Kept, so they show at once.
     @Published private(set) var isAdmin = UserDefaults.standard.bool(forKey: "isAdmin")
+    /// How numbers read for this person (dwp #255): kept, so the first draw
+    /// has them; dwp-api's (any reply's state.units) once heard, so all their
+    /// devices agree. A change made here waits under "unitsUnsent" until
+    /// dwp-api has it, and wins over what a reply says until then.
+    @Published private(set) var units: Units = Runs.keptUnits()
     private var sending = false
     private let file: URL
 
@@ -31,6 +36,58 @@ final class Runs: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appendingPathComponent("runs.json")
         log = (try? JSONDecoder().decode(RunLog.self, from: Data(contentsOf: file))) ?? RunLog()
+        Units.current = units
+    }
+
+    nonisolated private static func keptUnits() -> Units {
+        let m = UserDefaults.standard.dictionary(forKey: "units") as? [String: String] ?? [:]
+        return Units.from(m)
+    }
+
+    private func keepUnits(_ u: Units) {
+        Units.current = u
+        guard u != units else { return }
+        units = u
+        UserDefaults.standard.set(u.asMap, forKey: "units")
+    }
+
+    /// What a reply's state says, unless a change of mine hasn't reached dwp-api yet.
+    func heardUnits(_ m: [String: String]) {
+        guard UserDefaults.standard.dictionary(forKey: "unitsUnsent") == nil else { return }
+        keepUnits(Units.from(m))
+    }
+
+    /// The person picked new units: kept at once, sent in the background.
+    func setUnits(_ u: Units) {
+        keepUnits(u)
+        UserDefaults.standard.set(u.asMap, forKey: "unitsUnsent")
+        Task { await sendUnits() }
+    }
+
+    private struct UnitsBody: Encodable {
+        var key: String
+        var units: [String: String]
+    }
+
+    /// The unsent change, if any: kept until dwp-api answers (or refuses it).
+    private func sendUnits() async {
+        guard let unsent = UserDefaults.standard.dictionary(forKey: "unitsUnsent") as? [String: String],
+              let id = Identity.load(),
+              let body = try? JSONEncoder().encode(UnitsBody(key: id.publicKey, units: Units.from(unsent).asMap)),
+              let sig = try? id.key.signature(for: body) else { return }
+        var req = URLRequest(url: AppAPI.app("units"))
+        req.httpMethod = "POST"
+        req.httpBody = body
+        req.timeoutInterval = FeedClient.timeout
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+        req.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
+        guard let got = try? await URLSession.shared.data(for: req),
+              let status = (got.1 as? HTTPURLResponse)?.statusCode, status == 200 || status == 400 else { return }
+        // only if no newer change came while this one was on its way
+        if UserDefaults.standard.dictionary(forKey: "unitsUnsent") as? [String: String] == unsent {
+            UserDefaults.standard.removeObject(forKey: "unitsUnsent")
+        }
     }
 
     /// The navigation walk only (Walk.start): show the app as `rider`'s
@@ -127,6 +184,7 @@ final class Runs: ObservableObject {
         guard !sending else { return }
         sending = true
         defer { sending = false }
+        await sendUnits() // a units change that didn't get there before
         log.prune(now: Date())
         save()
         var asked = false // one send per flush even with nothing to say: the name, and mine (#75)
@@ -157,6 +215,7 @@ final class Runs: ObservableObject {
                 let wasLinked = log.account?.status == "linked"
                 log.heard(ack.state.account)
                 if let admin = ack.state.admin { heardAdmin(admin) }
+                if let units = ack.state.units { heardUnits(units) }
                 if !wasLinked, log.account?.status == "linked" {
                     NotificationCenter.default.post(name: Self.linked, object: nil)
                 }
@@ -198,6 +257,7 @@ final class Runs: ObservableObject {
             var account: Account?
             var mine: [RunState]?
             var admin: Bool?
+            var units: [String: String]?
         }
     }
 }

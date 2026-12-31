@@ -472,7 +472,7 @@ struct PhoneRunSummary: View {
         NavigationStack {
             List {
                 Section {
-                    Text(String(format: "%.1f km", st.meters / 1000)).font(.system(size: 44, weight: .bold).monospacedDigit())
+                    Text(Units.current.distanceKm(st.meters / 1000, 1)).font(.system(size: 44, weight: .bold).monospacedDigit())
                     Text(facts(recorder.record, st)).foregroundStyle(.secondary)
                     Text(uploads.log[id].map(UploadText.state) ?? "⏳ Saving")
                 }
@@ -494,7 +494,7 @@ struct PhoneRunSummary: View {
     private func facts(_ rec: RunRecord?, _ st: RunStats) -> String {
         var out: [String] = []
         if let rec, let end = rec.ended { out.append(Slot.clockText(end - rec.header.started)) }
-        if let b = st.best { out.append(String(format: "top %.1f km/h", b * 3.6)) }
+        if let b = st.best { out.append("top " + Units.current.speed(b * 3.6)) }
         return out.joined(separator: " · ")
     }
 }
