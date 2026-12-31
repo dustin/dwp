@@ -592,6 +592,21 @@ struct YouView: View {
         }
     }
 
+    /// You's Settings section, on its own so the page's List type-checks quickly.
+    private var settings: some View {
+        Section("Settings") {
+            NavigationLink { UnitsView() } label: {
+                StatLink(title: "Units", detail: UnitsView.summary(runs.units))
+            }.opens("units")
+            NavigationLink("Run screen") { RunScreenEditor() }.opens("run-screen")
+            NavigationLink("Rider colors") { RiderColorsEditor() }.opens("rider-colors")
+            NavigationLink("Map emoji") { MapEmojiEditor(rider: linkedRider) }.opens("map-emoji")
+            NavigationLink("Messages") { QuickMessagesEditor() }.opens("messages")
+            NavigationLink("Notifications") { NotificationsView() }.opens("notifications")
+            MotionCaptureToggle()
+        }
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             List {
@@ -617,17 +632,7 @@ struct YouView: View {
                 } else {
                     yourData
                 }
-                Section("Settings") {
-                    NavigationLink { UnitsView() } label: {
-                        StatLink(title: "Units", detail: UnitsView.summary(runs.units))
-                    }.opens("units")
-                    NavigationLink("Run screen") { RunScreenEditor() }.opens("run-screen")
-                    NavigationLink("Rider colors") { RiderColorsEditor() }.opens("rider-colors")
-                    NavigationLink("Map emoji") { MapEmojiEditor(rider: linkedRider) }.opens("map-emoji")
-                    NavigationLink("Messages") { QuickMessagesEditor() }.opens("messages")
-                    NavigationLink("Notifications") { NotificationsView() }.opens("notifications")
-                    MotionCaptureToggle()
-                }
+                settings
                 if runs.isAdmin {
                     Section("Admin") {
                         NavigationLink { AdminView() } label: {
