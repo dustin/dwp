@@ -178,6 +178,7 @@ final class LiveSender: ObservableObject {
                             foil: rec.header.foil, board: rec.header.board, destination: rec.header.destination,
                             emoji: MapEmoji.current(), near: ended ? nil : Nearby.shared.ask, alive: alive,
                             downwind: rec.header.downwind,
+                            activity: rec.header.activity ?? "sup_foil",  // nil: a SUP foil, as before the choice
                             route: LiveRoute.field(picked: rec.header.destination?.route, now: Recorder.shared.route),
                             acks: acks, got: got, pins: rec.pins)
         if TestMode.on { body.test = true }

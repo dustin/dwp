@@ -607,6 +607,8 @@ data class LiveBody(
     val near: Double? = null,
     /** Whether the run is a downwind (null: yes). Only downwinds get an automatic went. */
     val downwind: Boolean? = null,
+    /** The run's activity slug (dwp #116): crews hear about the activities they picked; null: any. */
+    val activity: String? = null,
     /** No new points: still recording (null: not said). */
     val alive: LiveAlive? = null,
     /** Fills another device's session of the same run (the watch's, dwp #149); null: its own. */
@@ -639,7 +641,7 @@ object Live {
              emoji: String? = null, messages: List<LiveMessage> = emptyList(), pins: List<Pin> = emptyList()) =
         LiveBody(key, h.session, h.spot?.file, iso(h.started), points, if (ended) true else null,
             messages = messages.ifEmpty { null }, foil = h.foil, board = h.board, destination = h.destination, emoji = MapEmoji.clean(emoji), near = near,
-            downwind = h.downwind, alive = alive, route = route(h.destination?.route, route), acks = acks.ifEmpty { null }, got = got.ifEmpty { null },
+            downwind = h.downwind, activity = h.activity ?: Activity.DEFAULT, alive = alive, route = route(h.destination?.route, route), acks = acks.ifEmpty { null }, got = got.ifEmpty { null },
             pins = pins.takeLast(MAX_PINS).ifEmpty { null })
 
     /**

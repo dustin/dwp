@@ -30,8 +30,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -87,10 +90,30 @@ object LiveAlerts {
         val ended: Boolean = false,
         val messages: Boolean = false,
         val help: Boolean = true,
+        /**
+         * Which runs it hears about (dwp #116): downwinds only (the default),
+         * or any run; and of those only these activity slugs, null for any.
+         * Starts, finishes and messages go by them; a call for help never.
+         */
+        @SerialName("downwind_only") val downwindOnly: Boolean = true,
+        val activities: List<String>? = null,
     ) {
         /** Anything on. */
         val on: Boolean get() = going || started || ended || messages || help
     }
+
+    /** The conditions alert levels (dwp #139), as dwp-api names them, lowest first: key, name, from. */
+    val conditionLevels = listOf(
+        Triple("consider", "Worth considering", "4/10+"),
+        Triple("good", "Looking good", "7/10+"),
+        Triple("really", "Really good", "10/10"),
+    )
+
+    /** The two sides the run rating rates: key, name. */
+    val conditionSides = listOf("kihei" to "Kīhei", "ns" to "North shore")
+
+    /** A list of activities as dwp-api takes it: null for any. */
+    private fun activitiesJson(a: List<String>?): JsonElement = a?.let { l -> JsonArray(l.map { JsonPrimitive(it) }) } ?: JsonNull
 
     @Serializable
     data class Prefs(
@@ -98,9 +121,11 @@ object LiveAlerts {
         val registered: Flags = Flags(),
         /** "Unregistered users": the same five for a rider we don't know. */
         val unregistered: Flags = Flags(),
+        /** Conditions alerts (dwp #139): per side ("kihei", "ns"), the lowest level to hear; a side not here is off. */
+        val conditions: Map<String, String> = emptyMap(),
     ) {
         /** A switch is on, help included. ("Nearly there" asks are the group's: Asks.) */
-        val on: Boolean get() = registered.on || unregistered.on
+        val on: Boolean get() = registered.on || unregistered.on || conditions.isNotEmpty()
         /** Following other riders (asks name their own rider). */
         val follows: Boolean get() = registered.on || unregistered.on
     }
@@ -159,6 +184,9 @@ object LiveAlerts {
         val messages: Boolean? = null,
         /** Null from a server from before help was a crew's: it was on then. */
         val help: Boolean? = null,
+        /** Which runs (dwp #116). Null from an older server: it heard about every run. */
+        @SerialName("downwind_only") val downwindOnly: Boolean? = null,
+        val activities: List<String>? = null,
     ) {
         /** A set of riders this phone is in, as opposed to one that covers everyone. Only these are changed through POST /app/crews/flags. */
         val real: Boolean get() = virtual == null
@@ -166,7 +194,7 @@ object LiveAlerts {
         /** What this crew says, or null before the list arrives. */
         val flags: Flags?
             get() = if (going != null && started != null && ended != null && messages != null) {
-                Flags(going, started, ended, messages, help ?: true)
+                Flags(going, started, ended, messages, help ?: true, downwindOnly ?: false, activities)
             } else {
                 null
             }
@@ -351,10 +379,29 @@ object LiveAlerts {
         scope.launch { flush() }
     }
 
+    /**
+     * The riders worth asking about, from runs/riders.csv (#254): those with
+     * runs, never the anonymous rider or a test one. A file without a runs
+     * column keeps everyone named.
+     */
+    fun ridersToAsk(csv: String): List<String> {
+        val lines = csv.lines().filter { it.isNotBlank() }.map { it.split(",") }
+        val runs = lines.firstOrNull()?.indexOf("runs") ?: return emptyList()
+        return lines.drop(1).mapNotNull { row ->
+            val name = row.firstOrNull()?.trim().orEmpty()
+            when {
+                name.isEmpty() || name == "anonymous" -> null
+                listOf("test-user", "testrider", "test-rider").any { name.startsWith(it) } -> null
+                runs >= 0 && (row.getOrNull(runs)?.trim()?.toIntOrNull() ?: 0) == 0 -> null
+                else -> name
+            }
+        }.sorted()
+    }
+
     fun loadRiders() {
         scope.launch {
             val r = Net.get(RIDERS, TIMEOUT)?.takeIf { it.status == 200 } ?: return@launch
-            val names = r.body.lines().drop(1).mapNotNull { it.split(",").firstOrNull()?.trim()?.takeIf(String::isNotEmpty) }.sorted()
+            val names = ridersToAsk(r.body)
             if (names.isEmpty()) return@launch
             ridersState.value = names
             store.edit().putString("riders", names.joinToString(",")).apply()
@@ -422,6 +469,8 @@ object LiveAlerts {
                         put("ended", f.ended)
                         put("messages", f.messages)
                         put("help", f.help)
+                        put("downwind_only", f.downwindOnly)
+                        put("activities", activitiesJson(f.activities))
                     }
                 }
                 crewsInFlight.decrementAndGet()
@@ -442,7 +491,14 @@ object LiveAlerts {
 
     /** A real crew's flags, changed here at once: dwp-api's reply replaces them. */
     private fun crewOf(crew: Crew, id: String, f: Flags) =
-        if (crew.id == id) crew.copy(going = f.going, started = f.started, ended = f.ended, messages = f.messages, help = f.help) else crew
+        if (crew.id == id) {
+            crew.copy(
+                going = f.going, started = f.started, ended = f.ended, messages = f.messages, help = f.help,
+                downwindOnly = f.downwindOnly, activities = f.activities,
+            )
+        } else {
+            crew
+        }
 
     /**
      * POST a crew request to [url], signed with this phone's key. Answers with
@@ -510,6 +566,13 @@ object LiveAlerts {
                 put("unregistered_going", p.unregistered.going)
                 put("help", p.registered.help)
                 put("unregistered_help", p.unregistered.help)
+                // which runs each of the two hears about (dwp #116)
+                put("downwind_only", p.registered.downwindOnly)
+                put("activities", activitiesJson(p.registered.activities))
+                put("unregistered_downwind_only", p.unregistered.downwindOnly)
+                put("unregistered_activities", activitiesJson(p.unregistered.activities))
+                // every side, off when not picked (dwp #139)
+                put("conditions", buildJsonObject { conditionSides.forEach { (k, _) -> put(k, p.conditions[k] ?: "off") } })
                 put("ask", Asks.changesJson(changes))
             }.toString().toByteArray()
             val r = Net.post(API, body, signer.sign(body), TIMEOUT)
@@ -534,11 +597,13 @@ object LiveAlerts {
     fun show(context: Context, data: Map<String, String>) {
         val c = context.applicationContext
         val session = data["session"] ?: return
-        val rider = data["rider"] ?: return
+        // the conditions (dwp #139) are no rider's news
+        val conditions = data["kind"] == "conditions"
+        val rider = data["rider"] ?: if (conditions) "" else return
         val onWatch = runBlocking { withTimeoutOrNull(5_000) { toWatch(c, data) } } ?: false
         // (An arriving alert a watch hears itself (#76) counts as on the watch: toWatch.)
-        // A plan (going) has no live map: the tap just opens the app.
-        val plan = data["kind"] == "going" || data["kind"] == "not-going"
+        // A plan (going), or the conditions, has no live map: the tap just opens the app.
+        val plan = data["kind"] == "going" || data["kind"] == "not-going" || conditions
         val open = Intent(c, MainActivity::class.java)
             .apply { if (!plan) putExtra(EXTRA_RIDER, rider) }
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -547,7 +612,7 @@ object LiveAlerts {
         val urgent = message && data["urgent"] == "1"
         val n = Notification.Builder(c, if (urgent) HELP_CHANNEL else CHANNEL)
             .setSmallIcon(R.drawable.ic_wind)
-            .setContentTitle(data["title"] ?: rider)
+            .setContentTitle(data["title"] ?: rider.ifEmpty { "Conditions" })
             .setContentText(data["body"] ?: "")
             .setStyle(Notification.BigTextStyle().bigText(data["body"] ?: ""))
             .setContentIntent(PendingIntent.getActivity(c, session.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))

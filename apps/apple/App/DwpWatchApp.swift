@@ -128,8 +128,8 @@ final class WatchNotifications: NSObject, UNUserNotificationCenterDelegate {
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
         let kind = info["kind"] as? String
-        // a plan (going) opens its spot's page, a live run Out now
-        let page = kind == "going" || kind == "not-going" ? info["spot"] as? String : kind != nil ? "out" : nil
+        // a plan (going) or the conditions (dwp #139) opens its spot's page, a live run Out now
+        let page = ["going", "not-going", "conditions"].contains(kind ?? "") ? info["spot"] as? String : kind != nil ? "out" : nil
         DispatchQueue.main.async {
             if let page { MainActor.assumeIsolated { WatchNotifications.opened.page = page } }
             completionHandler()
