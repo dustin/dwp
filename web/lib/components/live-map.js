@@ -223,6 +223,15 @@ export function routeFeatures(routes) {
   return out;
 }
 
+// A route's corridor or ends overlap the box s, w, n, e (#231).
+export function routeIn(r, s, w, n, e) {
+  const pts = [...(r.left ?? []), ...(r.right ?? []),
+    ...[r.start, r.finish].filter(Boolean).map(p => [p.lat, p.lon])];
+  if (!pts.length) return false;
+  const lats = pts.map(p => p[0]), lons = pts.map(p => p[1]);
+  return Math.min(...lats) <= n && Math.max(...lats) >= s && Math.min(...lons) <= e && Math.max(...lons) >= w;
+}
+
 // A message's colors, as the apps draw them (HintColor), and which want black words.
 const MSG_COLORS = {
   blue: '#0a84ff', red: '#ff3b30', orange: '#ff9f0a', yellow: '#ffd60a',
@@ -713,13 +722,19 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     pinsBtn.textContent = pinsOn ? 'Hide pins' : 'Show pins';
     draw();
   };
-  const loadRoutes = () => fetchRoutes().then(r => { routes = r; draw(); });
-  if (routesOn) loadRoutes();
+  // The button shows only while a route is in the map's view (#231), so
+  // routes are read even while off (a small cached file).
+  const routesInView = () => {
+    const b = map.getBounds();
+    routesBtn.hidden = !(routes ?? []).some(r => routeIn(r, b.getSouth(), b.getWest(), b.getNorth(), b.getEast()));
+  };
+  routesBtn.hidden = true;
+  fetchRoutes().then(r => { routes = r; routesInView(); draw(); });
+  map.on('moveend', routesInView);
   routesBtn.onclick = () => {
     routesOn = !routesOn;
     try { localStorage.setItem('live-routes', routesOn ? '1' : '0'); } catch {}
     routesBtn.textContent = routesOn ? 'Hide routes' : 'Show routes';
-    if (routesOn) loadRoutes();
     draw();
   };
   map.on('click', () => { hovered = pinned = menu = null; info.remove(); });

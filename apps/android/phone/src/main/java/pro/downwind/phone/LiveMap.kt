@@ -102,7 +102,8 @@ import kotlin.math.roundToInt
 //
 // Routes (#160, runs/routes.json) can be drawn too (#169): the corridor
 // lightly shaded between dashed edges, the start and finish areas. Off
-// unless asked for (Show routes in the panel); kept between visits.
+// unless asked for (Show routes in the panel); kept between visits. The
+// panel's Show routes shows only while a route is in the map's view (#231).
 //
 // Escorts (#68, Escort.kt): an icon with a short grey dashed tail, and
 // their own cards under the riders'. Anyone can become one from the bar
@@ -366,10 +367,20 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
     var routesOn by remember { mutableStateOf(prefs.getBoolean("routes", false)) }
     // The copy in memory at first (nothing read from disk while drawing), then the cached or fetched one.
     var routes by remember { mutableStateOf(Routes.last?.routes ?: emptyList()) }
-    LaunchedEffect(routesOn) {
-        if (!routesOn) return@LaunchedEffect
+    // The cached copy (the app reads it at start), so Show routes knows whether a route is in view while off.
+    LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { Routes.load(SiteFiles(context.applicationContext.cacheDir)) }?.let { routes = it.routes }
     }
+    // What the map shows as of the camera's last stop: Show routes is there only while a route is in it (#231).
+    var shown by remember { mutableStateOf<LatLngBounds?>(null) }
+    DisposableEffect(map) {
+        val m = map
+        val idle = MapLibreMap.OnCameraIdleListener { shown = m?.projection?.visibleRegion?.latLngBounds }
+        m?.addOnCameraIdleListener(idle)
+        idle.onCameraIdle()
+        onDispose { m?.removeOnCameraIdleListener(idle) }
+    }
+    val routesInView = shown?.let { v -> routes.any { routeIn(it, v) } } == true
 
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -427,13 +438,21 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
                 }
             }
         }
-        Panel(trails, escorts, now, me, out.failing, out.polledAt, out.heading, openRun, openRider, routesOn, {
+        Panel(trails, escorts, now, me, out.failing, out.polledAt, out.heading, openRun, openRider, routesOn, routesInView, {
             routesOn = !routesOn
             prefs.edit().putBoolean("routes", routesOn).apply()
         }) { lat, lon ->
             map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), 14.0))
         }
     }
+}
+
+/** A route's corridor or ends overlap the map's view (#231). */
+internal fun routeIn(r: Routes.Route, v: LatLngBounds): Boolean {
+    val pts = r.left + r.right + listOf(listOf(r.start.lat, r.start.lon), listOf(r.finish.lat, r.finish.lon))
+    if (pts.isEmpty()) return false
+    return pts.minOf { it[0] } <= v.latitudeNorth && pts.maxOf { it[0] } >= v.latitudeSouth &&
+        pts.minOf { it[1] } <= v.longitudeEast && pts.maxOf { it[1] } >= v.longitudeWest
 }
 
 /** The courses' layers (#169), fed by the "routes" source with routesJson: under everything else on a map. */
@@ -582,6 +601,7 @@ private fun Panel(
     openRun: ((rider: String) -> Unit)?,
     openRider: (rider: String, session: String) -> Unit,
     routesOn: Boolean,
+    routesInView: Boolean,
     toggleRoutes: () -> Unit,
     goTo: (Double, Double) -> Unit,
 ) {
@@ -601,7 +621,7 @@ private fun Panel(
                 fontSize = 13.sp, color = if (failing) OldColor else Secondary,
                 modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Text(
+            if (routesInView) Text(
                 if (routesOn) "Hide routes" else "Show routes", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                 color = Color(0xFFFACC15),
                 modifier = Modifier.clickable(onClick = toggleRoutes).padding(horizontal = 6.dp, vertical = 4.dp),
