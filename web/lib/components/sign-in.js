@@ -22,6 +22,7 @@ const PENDING = 'dwp-pending-gear';
 const EDITS = 'dwp-pending-edits';
 const SENT = 'dwp-sent-edits';
 const DELETED = 'dwp-deleted-runs';
+const UNITS_UNSENT = 'dwp-units-unsent';
 
 // --- The key -----------------------------------------------------------
 
@@ -108,7 +109,42 @@ export async function call(route, fields = {}) {
   if (!r.ok) throw new Error(reply.error || `the API answered ${r.status}`);
   if (reply.state?.account !== undefined) remember(reply.state.account);
   if (Array.isArray(reply.state?.edits)) localStorage.setItem(SENT, JSON.stringify(reply.state.edits));
+  if (route !== '/app/units') followUnits(reply.state).catch(() => {});
   return reply;
+}
+
+// --- Display units (dwp #255) ------------------------------------------
+
+// A linked browser reads in its person's units: what the API keeps is
+// taken here for the next page (this one stays as it was drawn). A choice
+// this browser made that hasn't reached the API yet goes first, and so
+// does one made before signing in, when the person has none of their own.
+// (units.js is loaded only then: it brings d3 with it.)
+async function followUnits(state) {
+  if (!state?.units || state.account?.status !== 'linked') return;
+  const { isDefault, load, save } = await import('./units.js');
+  const unsent = localStorage.getItem(UNITS_UNSENT);
+  const here = load();
+  if (unsent || (isDefault(state.units) && !isDefault(here))) {
+    sendUnits(unsent ? JSON.parse(unsent) : here);
+    return;
+  }
+  save(state.units, { reload: false });
+}
+
+function sendUnits(units) {
+  localStorage.setItem(UNITS_UNSENT, JSON.stringify(units));
+  return call('/app/units', { units })
+    .then(() => localStorage.removeItem(UNITS_UNSENT))
+    .catch(e => { if (e instanceof Refused) localStorage.removeItem(UNITS_UNSENT); });
+}
+
+// The Units page's onSave: sends the choice on for a signed-in browser,
+// waiting at most a moment so the page's reload isn't held up. What
+// doesn't get there in time goes with a later call.
+export function saveUnits(units) {
+  if (lastAccount()?.status !== 'linked') return Promise.resolve();
+  return Promise.race([sendUnits(units), new Promise(r => setTimeout(r, 1500))]);
 }
 
 // --- The account -------------------------------------------------------
@@ -161,7 +197,7 @@ export async function signIn(rider) {
 export async function signOut() {
   await idb('readwrite', s => s.delete('device')).catch(() => {});
   keyP = null;
-  for (const k of [ACCOUNT, OUTBOX, PENDING, EDITS, SENT]) localStorage.removeItem(k);
+  for (const k of [ACCOUNT, OUTBOX, PENDING, EDITS, SENT, UNITS_UNSENT]) localStorage.removeItem(k);
 }
 
 // Whether this browser may change rider's runs: linked as that rider.
