@@ -21,7 +21,7 @@ import           API.Live             (guestName)
 import           API.Push
 import           API.Time             (hst, hstDay, hstIso, isoUtc)
 import           API.Types            (Device (..), Notify (..), Rider (..))
-import           API.Units            (Timestamp, later, timestamp, utcTime)
+import           API.Units            (Timestamp (..), later, timestamp, utcTime)
 import           Control.Applicative  ((<|>))
 import           Control.Monad        (foldM)
 import           Data.Foldable        (for_)
@@ -30,8 +30,10 @@ import           Data.List            (sort)
 import qualified Data.Map.Strict      as M
 import           Data.Maybe           (catMaybes, fromMaybe, isJust, isNothing,
                                        mapMaybe)
+import qualified Data.Aeson           as A
 import           Data.Text            (Text)
 import qualified Data.Text            as T
+import qualified Data.Text.Encoding   as TE
 import           Data.Time            (Day, NominalDiffTime, addUTCTime,
                                        defaultTimeLocale, localTimeToUTC,
                                        nominalDay, parseTimeM, showGregorian)
@@ -39,6 +41,8 @@ import           Data.Traversable     (for)
 import           Database.SQLite3     (SQLData)
 import           Live.Feed            (Eta (..), Message (..), Session (..),
                                        active, etaOf, etaOver, sameWithin)
+import           Push.Conditions      (Picks, Side (..), announcements, kindKey,
+                                       ratingOf)
 import           Push.Notice
 import           Store.Crews          (memberRows)
 import           Store.Db
@@ -55,12 +59,12 @@ register :: Conn -> Device -> Registration -> [Ask] -> Timestamp -> IO [Ask]
 register c who reg cs now = do
   case reg of
     Unregister -> execute c "DELETE FROM push_devices WHERE device = ?" [toField who]
-    Register {target = t, registered, unregistered, unregisteredHelp, runs, unregisteredRuns} -> execute c
+    Register {target = t, registered, unregistered, unregisteredHelp, runs = rs, unregisteredRuns, conditions} -> execute c
       "INSERT INTO push_devices(device, platform, app, token, started, ended, updated,\
       \ messages, help, arriving, going, unregistered_going, unregistered_started,\
       \ unregistered_ended, unregistered_messages, unregistered_help,\
-      \ runs, activities, unregistered_runs, unregistered_activities)\
-      \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\
+      \ runs, activities, unregistered_runs, unregistered_activities, conditions_kihei, conditions_ns)\
+      \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\
       \ ON CONFLICT(device) DO UPDATE SET\
       \ platform = excluded.platform, app = excluded.app, token = excluded.token,\
       \ started = excluded.started, ended = excluded.ended, updated = excluded.updated,\
@@ -73,7 +77,9 @@ register c who reg cs now = do
       \ runs = CASE WHEN ? THEN excluded.runs ELSE push_devices.runs END,\
       \ activities = CASE WHEN ? THEN excluded.activities ELSE push_devices.activities END,\
       \ unregistered_runs = CASE WHEN ? THEN excluded.unregistered_runs ELSE push_devices.unregistered_runs END,\
-      \ unregistered_activities = CASE WHEN ? THEN excluded.unregistered_activities ELSE push_devices.unregistered_activities END"
+      \ unregistered_activities = CASE WHEN ? THEN excluded.unregistered_activities ELSE push_devices.unregistered_activities END,\
+      \ conditions_kihei = CASE WHEN ? THEN excluded.conditions_kihei ELSE push_devices.conditions_kihei END,\
+      \ conditions_ns = CASE WHEN ? THEN excluded.conditions_ns ELSE push_devices.conditions_ns END"
       -- in the columns' order: the registered four, help, going, then the
       -- unregistered four and their help (arriving is the 0 in the VALUES
       -- above). An older app says nothing of the unregistered help: null,
@@ -87,8 +93,11 @@ register c who reg cs now = do
           <> [ toField (if unregisteredHelp then Just (asFlag unregistered.fHelp) else Nothing) ]
           -- which runs (dwp #116): a new device not saying is on the
           -- default; an update not saying keeps what it had
-          <> runsFields runs <> runsFields unregisteredRuns
-          <> map (toField . isJust) [runs, runs, unregisteredRuns, unregisteredRuns] )
+          <> runsFields rs <> runsFields unregisteredRuns
+          -- the conditions picks (dwp #139): off for a new device not saying
+          <> [toField (picked conditions Kihei), toField (picked conditions NorthShore)]
+          <> map (toField . isJust) [rs, rs, unregisteredRuns, unregisteredRuns]
+          <> map (toField . isJust) [conditions, conditions] )
   execute c "DELETE FROM push_asks WHERE day < ?" [toField (dayText (hstDay (utcTime now)))]
   devices <- group c who
   for_ cs (change devices)
@@ -105,6 +114,10 @@ register c who reg cs now = do
         [toField who, toField a.rider, toField m, toField day, toField (lookup m [(col "minutes" r, col "fired" r) | r <- used] :: Maybe Text)]
       where
         day = dayText <$> a.day
+
+-- | A side's conditions pick as push_devices keeps it: 0 off, also when unsaid.
+picked :: Maybe Picks -> Side -> Int
+picked ps s = maybe 0 (M.findWithDefault 0 s) ps
 
 -- | The two columns a crew's runs are kept in, the default when unsaid.
 runsFields :: Maybe Runs -> [SQLData]
@@ -128,8 +141,10 @@ asksOf c devices = do
 -- quick messages, new destinations, riders nearly there, and plans.
 -- Marks nothing.
 pushDue :: Conn -> Timestamp -> IO [Notice]
-pushDue c now = concat <$> sequence [runs c now, said c now, heading c now, nearlyThere c now, plans c now]
-  >>= traverse (hush c)
+pushDue c now = (<>)
+  <$> (concat <$> sequence [runs c now, said c now, heading c now, nearlyThere c now, plans c now] >>= traverse (hush c))
+  -- nobody's news, so nobody to hush
+  <*> conditionsDue c now
 
 -- | Mark a notice quiet when any device in its subject's group is quiet
 -- (!quiet): a test rider's news then goes only where a guest's would.
@@ -140,6 +155,25 @@ hush c n = do
   pure n {quiet = q}
   where
     (_, whose) = subject n.about
+
+-- | The conditions alerts today's rating rounds tell (dwp #139), each once:
+-- the day's rounds folded from the start ("Push.Conditions"), so nothing but
+-- push_sent is kept. One whose round is older than 'late' is marked, not sent.
+conditionsDue :: Conn -> Timestamp -> IO [Notice]
+conditionsDue c now = do
+  rows <- query c "SELECT body FROM records WHERE kind = 'rating' AND received >= ?"
+    [toField (later (negate (2 * nominalDay)) now)]
+  let rounds = [r | Just r <- map (\x -> A.decodeStrict (TE.encodeUtf8 (col "body" x)) >>= ratingOf) rows
+                  , hstDay (utcTime r.at) == today]
+  catMaybes <$> for (announcements rounds) \a -> do
+    let kind = "conditions:" <> kindKey a.kind <> ":" <> tshow (stampOf a.at)
+    done <- exists c "SELECT 1 FROM push_sent WHERE session = ? AND kind = ?" [toField sid, toField kind]
+    pure if done then Nothing else Just (Notice sid kind a.at (a.at < later (negate late) now) (Conditions a) False)
+  where
+    today = hstDay (utcTime now)
+    sid = "conditions:" <> dayText today
+    stampOf :: Timestamp -> Int
+    stampOf (Timestamp t) = round t
 
 -- | Started and ended. A rider who starts again within 'restart' of their
 -- last session ending is carrying on: no second started, and the first
@@ -430,6 +464,7 @@ pushDevices c now = do
         , registered = flagsOf "going" "started" "ended" "messages" (col "help" r) r
         , registeredRuns = runsOf (col "runs" r) (col "activities" r)
         , unregisteredRuns = runsOf (col "unregistered_runs" r) (col "unregistered_activities" r)
+        , conditions = M.fromList [(s, n) | (s, n) <- [(Kihei, col "conditions_kihei" r), (NorthShore, col "conditions_ns" r)], n > 0]
           -- null: an older app said only help, which speaks for both
         , unregistered = flagsOf "unregistered_going" "unregistered_started" "unregistered_ended" "unregistered_messages"
                                  (fromMaybe (col "help" r) (col "unregistered_help" r)) r

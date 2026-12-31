@@ -234,7 +234,10 @@ tables =
   , "  runs TEXT NOT NULL DEFAULT 'downwind',"
   , "  activities TEXT,"
   , "  unregistered_runs TEXT NOT NULL DEFAULT 'downwind',"
-  , "  unregistered_activities TEXT"
+  , "  unregistered_activities TEXT,"
+    -- the conditions alerts it wants (dwp #139): the lowest level per side, 0 off
+  , "  conditions_kihei INTEGER NOT NULL DEFAULT 0,"
+  , "  conditions_ns INTEGER NOT NULL DEFAULT 0"
   , ");"
   , "CREATE TABLE IF NOT EXISTS push_asks(     -- \"tell me when they're close\" (dwp #75): a device's group asks"
   , "  device TEXT NOT NULL,                    -- the device that asked (its group shares the ask)"
@@ -397,7 +400,8 @@ added =
                     , ("unregistered_ended", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_messages", "INTEGER NOT NULL DEFAULT 0")
                     , ("unregistered_help", "INTEGER") -- null: as help, for a device an older app registered
                     , ("runs", "TEXT NOT NULL DEFAULT 'downwind'"), ("activities", "TEXT") -- dwp #116: existing devices hear downwinds only
-                    , ("unregistered_runs", "TEXT NOT NULL DEFAULT 'downwind'"), ("unregistered_activities", "TEXT")])
+                    , ("unregistered_runs", "TEXT NOT NULL DEFAULT 'downwind'"), ("unregistered_activities", "TEXT")
+                    , ("conditions_kihei", "INTEGER NOT NULL DEFAULT 0"), ("conditions_ns", "INTEGER NOT NULL DEFAULT 0")]) -- dwp #139
   , ("crew_members", [ ("help", "TEXT NOT NULL DEFAULT 'notify'") -- see keepHelpOff
                      , ("runs", "TEXT NOT NULL DEFAULT 'downwind'"), ("activities", "TEXT")]) -- dwp #116: existing crews hear downwinds only
   , ("edits", [("subject", "TEXT")]) -- what an edit is of (dwp #175)

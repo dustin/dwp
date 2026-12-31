@@ -58,6 +58,10 @@ import           Data.Time            (Day, NominalDiffTime, addDays,
                                        showGregorian, utcToLocalTime)
 import           Live.Feed            (Eta (..), Message (..), Session (..),
                                        etaOf, pointNear, trackKm)
+import           Push.Conditions      (Announce (..), Kind (..), Picks, heard,
+                                       kindKey, outOf10, sideKey, sideName,
+                                       sideSpot, sides)
+import qualified Data.Map.Strict      as M
 
 -- | A new session this soon after the rider's last one carries the run on.
 restart :: NominalDiffTime
@@ -100,6 +104,7 @@ data About
   | Heading Session -- ^ a new destination
   | Arriving Session Int Eta Day -- ^ within the minutes asked, by this ETA, on this HST day
   | Plan PlanNote
+  | Conditions Announce -- ^ a side worth considering, looking good, really good, or dropping off (dwp #139)
 
 -- | A rider's (or an unlinked device's) going or not going.
 data PlanNote = PlanNote
@@ -121,6 +126,7 @@ noticeKind = \case
   Heading _ -> "destination"
   Arriving {} -> "arriving"
   Plan p -> if p.going then "going" else "not-going"
+  Conditions _ -> "conditions"
 
 -- | A push_devices row, with the rider it's linked to, its group's arriving
 -- asks, and what its rider says in the crews it is in. A crew says the five
@@ -142,6 +148,8 @@ data PushDevice = PushDevice
   , crews        :: [Member]
     -- | Whether this device's rider is sharing a run live right now.
   , liveRun      :: Bool
+    -- | The conditions alerts it picked, per side (dwp #139).
+  , conditions   :: Picks
   }
 
 -- | A push_asks row: a today-only ask (day) is used once fired.
@@ -165,6 +173,8 @@ data AskRow = AskRow {rider :: Rider, minutes :: Int, day :: Maybe Day, fired ::
 -- for help, and the message after one, go out whatever.
 wants :: Notice -> PushDevice -> Bool
 wants n d
+  -- the conditions are no rider's news: each device's own picks say (dwp #139)
+  | Conditions a <- n.about = heard d.conditions a
   -- a test run's messages go to the rider's other devices only; the rest of it to no one
   | Just s <- tested n.about = case n.about of
       Said {} -> d.own == Just s.rider && d.device /= s.device
@@ -172,13 +182,13 @@ wants n d
   | d.own == Just rider || d.device == whose = False
   | heldCrewMate = False
   | Arriving _ minutes _ day <- n.about = any (asked minutes day) d.asks
-  | otherwise = heard
+  | otherwise = crewsSay
   where
     (rider, whose) = subject n.about
     -- What the crews that cover this rider say, joined. A crew can add; it can
     -- never take away, and a rider in no crew folds to Ignore, so it is just
     -- whichever of the two that covers everyone speaks for them.
-    heard = (hear everyone <> crew) == Notify
+    crewsSay = (hear everyone <> crew) == Notify
     everyone = if unknown then (d.unregistered, d.unregisteredRuns) else (d.registered, d.registeredRuns)
     crew = foldr (<>) Ignore [hear (m.flags, m.runs) | m <- d.crews, covered rider m]
     -- a crew says nothing of a run it doesn't hear about (dwp #116)
@@ -210,6 +220,7 @@ says about fs = case about of
   Plan _      -> fs.fGoing
   Heading {}  -> Ignore
   Arriving {} -> Ignore
+  Conditions _ -> Ignore
 
 -- | Whether a crew that hears about these runs hears this (dwp #116). A call
 -- for help, and the message after one, always; a plan says no activity, and
@@ -222,6 +233,7 @@ taken rs = \case
   Heading s -> run s
   Arriving {} -> True
   Plan _ -> True
+  Conditions _ -> True
   where
     run s = counts rs s.downwind s.activity
 
@@ -234,6 +246,7 @@ tested = \case
   Heading s -> pick s
   Arriving s _ _ _ -> pick s
   Plan _ -> Nothing
+  Conditions _ -> Nothing
   where
     pick s = if s.test then Just s else Nothing
 
@@ -246,6 +259,8 @@ subject = \case
   Said s _ _ -> of_ s
   Heading s -> of_ s
   Arriving s _ _ _ -> of_ s
+  -- nobody's: 'wants' answers for it before asking whose it is
+  Conditions _ -> (Rider "", Device "")
   where
     of_ s = (s.rider, s.device)
 
@@ -262,6 +277,7 @@ follow = "https://downwind.pro/live.html"
 alert :: Notice -> Alert
 alert n = case n.about of
   Plan p -> planAlert n.session n.at p
+  Conditions a -> conditionsAlert n.session a
   -- a replay is never sent (Store.Push.runs leaves it out), so none of the
   -- wording for one is here
   Started s -> plain s (who s <> " started a run" <> where_ s) "Tap to follow live."
@@ -339,6 +355,32 @@ planAlert sid received p =
       | day == T.pack (showGregorian today) = "at " <> p.clock
       | day == T.pack (showGregorian (addDays 1 today)) = "tomorrow at " <> p.clock
       | otherwise = "on " <> day <> " at " <> p.clock
+
+-- | A conditions alert, as the bot says it: "🤙 Kīhei is looking good
+-- (6/10)", and every side's score. Tapping opens the first side's page.
+conditionsAlert :: Text -> Announce -> Alert
+conditionsAlert sid a =
+  Alert
+    { title = case a.kind of
+        Off -> names <> " " <> verb <> " dropping off"
+        Consider -> "🤔 " <> names <> " " <> verb <> " worth considering (" <> told <> ")"
+        Good -> "🤙 " <> names <> " " <> verb <> " looking good (" <> told <> ")"
+        Really -> "🔥 " <> names <> " " <> verb <> " really good now (" <> told <> ")"
+    , body = T.intercalate ", " [sideName s <> " " <> outOf10 (score s) | s <- sides] <> ". Tap for conditions."
+    , data_ = KM.fromList
+        [ ("kind", String "conditions"), ("conditions", String (kindKey a.kind)), ("session", String sid)
+        , ("replay", Bool False), ("sides", String (T.intercalate "," (map (sideKey . fst) a.sides)))
+        , ("spot", String spot), ("url", String ("https://downwind.pro/" <> spot <> ".html")) ]
+    , urgent = False }
+  where
+    ss = map fst a.sides
+    names = T.intercalate " and " (zipWith (\i s -> if i == (0 :: Int) then sideName s else T.toLower (sideName s)) [0 ..] ss)
+    verb = if length ss == 1 then "is" else "are"
+    told = T.intercalate ", " (map (outOf10 . score) ss)
+    score s = M.findWithDefault 0 s a.scores
+    spot = maybe "kihei" sideSpot (case ss of
+      s : _ -> Just s
+      [] -> Nothing)
 
 -- | A finished export, to the device that asked.
 exportAlert :: ExportRow -> Alert

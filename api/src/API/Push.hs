@@ -21,6 +21,7 @@ module API.Push
 import           API.Check
 import           API.Crews                 (Flags (..), Runs, parseRuns, runsJson)
 import           API.Types                 (Notify (..))
+import           Push.Conditions           (Picks, parsePicks, picksJson)
 import           Control.Monad             ((>=>))
 import           Data.Aeson                (Object, ToJSON (..), Value (..),
                                             object, (.=))
@@ -122,6 +123,9 @@ data Registration
         -- @unregistered_@): Nothing keeps what's stored.
       , runs             :: Maybe Runs
       , unregisteredRuns :: Maybe Runs
+        -- | The conditions alerts it wants, per side (dwp #139), when the
+        -- body said @conditions@: Nothing keeps what's stored.
+      , conditions       :: Maybe Picks
       }
   deriving stock (Eq, Show)
 
@@ -133,9 +137,10 @@ parseRegistration o = do
     t <- pushTarget o
     runs <- parseRuns "" o
     unregisteredRuns <- parseRuns "unregistered_" o
+    conditions <- parsePicks o
     pure Register
       { target = t, registered, unregistered, unregisteredHelp = isJust (field "unregistered_help" o)
-      , runs, unregisteredRuns }
+      , runs, unregisteredRuns, conditions }
   where
     registered = Flags (switchOf "going") (switchOf "started") (switchOf "ended") (switchOf "messages") (helpOf "help")
     unregistered = Flags (switchOf "unregistered_going") (switchOf "unregistered_started")
@@ -176,8 +181,9 @@ parseAskChanges o = case field "ask" o of
 registrationReply :: Registration -> [Ask] -> Value
 registrationReply reg arriving = case reg of
   Unregister -> reply mempty mempty []
-  Register {registered, unregistered, runs, unregisteredRuns} ->
-    reply registered unregistered (maybe [] runsJson runs <> maybe [] (prefixed . runsJson) unregisteredRuns)
+  Register {registered, unregistered, runs, unregisteredRuns, conditions} ->
+    reply registered unregistered
+      (maybe [] runsJson runs <> maybe [] (prefixed . runsJson) unregisteredRuns <> maybe [] picksJson conditions)
   where
     -- which runs only as the app said them: an older app has none to show
     prefixed = map (\(k, v) -> ("unregistered_" <> k, v))
