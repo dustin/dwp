@@ -26,7 +26,8 @@ and north, the way the water moves. Each fetch is its own transaction; it
 never creates or changes tables: ocean_current must already exist
 (schema.sql, migrate-ocean-current.sql).
 
-Each run's current (run_current, dwp #240; how it is worked out is in
+Each run's current (run_current, and its minutes in run_current_minutes:
+dwp #240, #241; how it is worked out is in
 RUN_CURRENT and schema.sql) is filled after every fetch, BATCH runs per
 transaction: runs that have no row yet, and runs whose row isn't final
 once the hindcast covers them. --runs does every run again (after a
@@ -171,7 +172,7 @@ def hindcast(t0, t1):
 # its current interpolated between the 3-hourly steps around it: the
 # hindcast where it has both steps, else the newest forecast of each.
 RUN_CURRENT = """
-create or replace temp table run_current_new as
+create or replace temp table run_current_min_new as
 with pts as (
   select dwid, min(ts) as ts, arg_min(lat, ts) as lat, arg_min(lon, ts) as lon
   from run_points
@@ -208,7 +209,7 @@ vals as (
   group by all
 ),
 cur as (
-  select n.dwid, n.dx, n.dy, n.d,
+  select n.dwid, n.ts, n.dx, n.dy, n.d,
          (a.hu is not null and b.hu is not null) as hind,
          (epoch(n.ts) - epoch(n.t0)) / 10800 as f,
          case when hind then a.hu else a.fu end as u0, case when hind then b.hu else b.fu end as u1,
@@ -218,13 +219,18 @@ cur as (
   join vals b on b.lat = n.clat and b.lon = n.clon and b.ts = n.t0 + interval 3 hour
 ),
 uv as (
-  select dwid, hind, dx / d as ex, dy / d as ey, u0 + (u1 - u0) * f as u, v0 + (v1 - v0) * f as v
+  select dwid, ts, hind, dx / d as ex, dy / d as ey, u0 + (u1 - u0) * f as u, v0 + (v1 - v0) * f as v
   from cur where u0 is not null and u1 is not null
-),
-per as (
-  select dwid, avg(u * ex + v * ey) as along_kn, avg(abs(u * ey - v * ex)) as cross_kn,
-         avg(sqrt(u * u + v * v)) as speed_kn, count(*)::integer as minutes, bool_and(hind) as hind
-  from uv group by dwid
+)
+select dwid, ts, u * ex + v * ey as along_kn, abs(u * ey - v * ex) as cross_kn,
+       sqrt(u * u + v * v) as speed_kn, hind
+from uv;
+
+create or replace temp table run_current_new as
+with per as (
+  select dwid, avg(along_kn) as along_kn, avg(cross_kn) as cross_kn,
+         avg(speed_kn) as speed_kn, count(*)::integer as minutes
+  from run_current_min_new group by dwid
 )
 select w.dwid,
        case when p.minutes is null then null
@@ -243,10 +249,13 @@ from want w left join per p using (dwid);
 
 def label_runs(everything=False):
     """Fill run_current (see RUN_CURRENT) for the runs that need it."""
-    if not duckdb("select 1 from information_schema.tables where table_catalog = 'dwp' "
-                  "and table_name = 'run_current';", json_out=True):
-        raise PublishError("no run_current table in the database (see migrate-ocean-current.sql)")
+    if len(duckdb("select 1 from information_schema.tables where table_catalog = 'dwp' "
+                  "and table_name in ('run_current', 'run_current_minutes');", json_out=True) or []) < 2:
+        raise PublishError("no run_current or run_current_minutes table in the database "
+                           "(see migrate-ocean-current.sql)")
+    # (A run worked out before run_current_minutes existed has no minutes.)
     redo = "true" if everything else """c.dwid is null
+              or (c.minutes > 0 and not exists (select 1 from run_current_minutes m where m.dwid = c.dwid))
               or (not c.final and coalesce((select max(ts) from ocean_current where model = 'roms_hiig_assim'),
                                            '-infinity'::timestamptz) >= e.run_end + interval 3 hour)"""
     runs = duckdb(f"""
@@ -266,6 +275,10 @@ def label_runs(everything=False):
             begin;
             delete from run_current where dwid in (select dwid from want);
             insert into run_current by name select * from run_current_new;
+            delete from run_current_minutes where dwid in (select dwid from want);
+            insert into run_current_minutes by name
+                select dwid, ts, round(along_kn, 2) as along_kn, round(cross_kn, 2) as cross_kn, hind
+                from run_current_min_new;
             commit;""", what=f"run_current {i + len(batch)}/{len(runs)}")
     if runs:
         log(f"run_current: {len(runs)} runs worked out")

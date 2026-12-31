@@ -46,7 +46,8 @@ display(surfAlertBanner(await fetchSurfAlerts()));
 
 ```js
 import * as fmt from "./components/formatters.js";
-import {fetchMeta, riderFile, ridersWith, fetchRecentWind, fetchLiveWind, runCountsFeed, fetchCamReadings, fetchCamImages, fetchWindForecast} from "./components/data.js";
+import {fetchMeta, riderFile, ridersWith, fetchRecentWind, fetchLiveWind, runCountsFeed, fetchCamReadings, fetchCamImages, fetchWindForecast, fetchCurrentForecast} from "./components/data.js";
+import {currentForecastCard} from "./components/current-forecast.js";
 import {forecastCard, finishCard} from "./components/forecast.js";
 import {ratingCard, runsCard, stationCard, similarRuns, similarRunsCard, camCard, panoCard} from "./components/conditions.js";
 import {tideCardData, tideCard} from "./components/tides.js";
@@ -116,6 +117,7 @@ const cams = await Promise.all(CAMS.map(async c => {
 const pano = {...PANO, shots: (await fetchCamImages(PANO.site, camDays)).filter(d => d.ts <= Date.now())};
 // Forecasts for today and the coming week, and the top station since
 // before sunrise for the forecast card.
+const currentFc = fetchCurrentForecast("kihei", d3.range(3).map(k => hstDay(Date.now() + k * 86400e3)));
 const forecastRows = await fetchWindForecast("kihei", d3.range(8).map(k => hstDay(Date.now() + k * 86400e3)));
 const kiheiToday = await fetchRecentWind("kihei", 14).catch(() => []);
 const waileaForecast = await fetchWindForecast("wailea", d3.range(2).map(k => hstDay(Date.now() + k * 86400e3))).catch(() => []);
@@ -162,6 +164,8 @@ const top = stations[0].rows.at(-1);
   const obs = [...kiheiToday.filter(d => !live.length || d.ts < live[0].ts), ...live];
   return forecastCard("kihei", forecastRows, obs, {name: "Kīhei forecast", resize});
 })()}</div>
+
+<div class="grid grid-cols-1 kihei-col">${currentForecastCard("kihei", currentFc, {name: "Current along the Kīhei run", resize})}</div>
 
 <div class="grid grid-cols-1 kihei-col">${(() => {
   const live = stations[1].rows;

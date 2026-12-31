@@ -331,6 +331,18 @@ export async function fetchRunJson(meta) {
   }
 }
 
+// A run's ocean current minutes (current.csv, dwp #241), or [] when it has
+// none (a run away from Kīhei and the north shore) or the read fails.
+export async function fetchRunCurrent(meta) {
+  if (!meta.has_track) return [];
+  try {
+    return (await fetchCSV(runDataURL(meta).replace(/data\.csv$/, 'current.csv'), d3.autoType))
+      .map(d => ({...d, ts: new Date(d.ts)}));
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchRun(meta) {
   if (!meta.has_track) return approximateRoute(meta);
   return fetchCSV(runDataURL(meta), d3.autoType).then(data => trackPoints(meta, data));
@@ -693,6 +705,17 @@ export async function fetchWindForecast(site, days) {
       )
     )
   ).flat();
+  return rows.sort((a, b) => d3.ascending(a.ts, b.ts));
+}
+
+// The route current forecast for a page (current_forecast, dwp #241):
+// site kihei or maliko, days 'YYYY-MM-DD'.
+export async function fetchCurrentForecast(site, days) {
+  const rows = (await Promise.all(days.map(day => fetchCsvForDay('current_forecast', site, day, row => ({
+    ts: new Date(row.ts),
+    along_kn: +row.along_kn,
+    cross_kn: +row.cross_kn,
+  }))))).flat();
   return rows.sort((a, b) => d3.ascending(a.ts, b.ts));
 }
 

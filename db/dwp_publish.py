@@ -30,7 +30,10 @@ have goes to S3 at its key from that file, once, cached a year (images never
 change). Once such an image has been in S3 since an earlier publish and its
 local copy is over 14 days old (DWP_IMAGE_KEEP_DAYS), publish deletes the
 local copy. Wind forecasts (wind_forecast, from
-forecast-ingest) publish the same way under wind_forecast/. publish only
+forecast-ingest) publish the same way under wind_forecast/, and the route
+current forecast (the current_forecast view over current-ingest's
+ocean_current) under current_forecast/. Each run's current minutes go
+beside its track as current.csv. publish only
 reads the database.
 
 The manifest, the database's publish_manifest table (schema.sql), records,
@@ -249,6 +252,22 @@ class Heatmap(Table):
         return ""
 
 
+class RunCurrent(Table):
+    """Each run's ocean current minutes (run_current_minutes, dwp #241), one
+    current.csv beside its track, for the run page's Current tile and line.
+    Only runs that had any (Kīhei and the north shore) have one."""
+
+    def __init__(self):
+        super().__init__(
+            "run_current", "run_current_minutes x join dwlist l on x.dwid = l.id where l.rider is not null",
+            "'runs/rider=' || l.rider || '/dwid=' || x.dwid || '/current.csv'",
+            "x.* exclude (dwid)", "ts", "max(x.ts) > current_timestamp - interval 14 days")
+
+    def filter(self, keys):
+        ids = [re.search(r"/dwid=([^/]+)/", k).group(1) for k in keys]
+        return "and x.dwid in (" + ", ".join(f"'{i}'::uuid" for i in ids) + ")"  # frm has a where
+
+
 def conditions(table, day="x.day", cols="x.* exclude (site, day)", order="ts"):
     return Table(table, f"{table} x",
                  f"'{table}/site=' || x.site || '/day=' || ({day})::date || '/data.csv'",
@@ -277,6 +296,9 @@ TABLES = [
                cols="x.* exclude (site)", order="ts, freq"),
     conditions("cam_motion"),
     conditions("wind_forecast", order="ts, model, issued, lead_days"),
+    # The route current forecast for the Kīhei and Maliko pages (dwp #241).
+    conditions("current_forecast"),
+    RunCurrent(),
     # file is where the image is on this machine; not published.
     conditions("cam_images", cols="x.* exclude (site, day, file)", order="ts, kind"),
     # Trail heatmaps: how many runs passed through each cell of the

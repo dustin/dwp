@@ -27,7 +27,8 @@ import * as tl from "./components/timeline.js";
 import {foilingSpeed} from "./components/speeds.js";
 import {runRelevance} from "./components/relevance.js";
 import {courses, courseOf, courseHref, standing, clock as courseClock, diff as courseDiff} from "./components/courses.js";
-import {fetchMeta, fetchActivities, fetchRiders, riderNamer, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport, fetchBeachLines, courseLinesFor, fetchRunJson, gearPhrase} from "./components/data.js";
+import {currentSummary, currentTile, currentChart} from "./components/current.js";
+import {fetchMeta, fetchActivities, fetchRiders, riderNamer, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport, fetchBeachLines, courseLinesFor, fetchRunJson, gearPhrase, fetchRunCurrent} from "./components/data.js";
 
 // Every run, downwind or not: any run's page opens (the lists elsewhere
 // show downwinds only).
@@ -507,6 +508,13 @@ const pinsSaved = pins => { savedPins.value = pins; };
 }
 </style>
 
+```js
+// The ocean current along the run (dwp #241): none for runs away from
+// Kīhei and the north shore. Only its own tile and chart wait for it.
+const runCurrent = await fetchRunCurrent(runMeta);
+const currentSum = currentSummary(runCurrent);
+```
+
 ## At a Glance
 
 <div class="grid grid-cols-4" style="grid-auto-rows: auto;">
@@ -584,6 +592,7 @@ const pinsSaved = pins => { savedPins.value = pins; };
           ${fmt.wind(runMeta.avg_wavg, runMeta.avg_wgust, runMeta.avg_wdir)}
       </span>
   </div>
+  ${currentTile(currentSum)}
   ${show.downwind ? html`<div class="card">
     <h2>Experience Going In</h2>
     <span class="big">${fmt.hours(runMeta.sec_before)}</span>
@@ -770,6 +779,10 @@ wind && wind.length > 0
     }))
   : html`<p>No wind data found for this run.</p>`
 }</div>
+
+<div>${runCurrent.length && runCsv.length ? html`<div class="card">${lazyResize(width => currentChart(runCurrent, {start: runCsv[0].ts, end: runCsv.at(-1).ts, width}))}
+  <div class="muted" style="font-size: 0.85em">Modeled current a few km offshore, along the way you were going each minute: above the line it pushed you along, below it held you back; the grey band is slack (under 0.2 kn). Gaps are stops.</div>
+</div>` : ""}</div>
 
 ```js
 const camReport = await fetchCamReport(runMeta, runCsv);

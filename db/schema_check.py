@@ -26,6 +26,8 @@ REQUIRED = [
     ("migrate-pin-edits.sql", "run_pins_shown", "on_track"),
     ("migrate-ocean-current.sql", "ocean_current", None),
     ("migrate-ocean-current.sql", "run_current", None),
+    ("migrate-ocean-current.sql", "run_current_minutes", None),
+    ("migrate-ocean-current.sql", "current_forecast", None),
 ]
 
 

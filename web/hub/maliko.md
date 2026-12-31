@@ -56,7 +56,8 @@ display(swellHeadsUp(swellFc));
 
 ```js
 import * as fmt from "./components/formatters.js";
-import {fetchMeta, riderFile, ridersWith, fetchRecentWind, fetchLiveWind, runCountsFeed, fetchCamReadings, fetchWindForecast, fetchSwellPartitionWindow, fetchSwellSpectrumWindow, fetchBuoySnapshot, runBuoySnapshots} from "./components/data.js";
+import {fetchMeta, riderFile, ridersWith, fetchRecentWind, fetchLiveWind, runCountsFeed, fetchCamReadings, fetchWindForecast, fetchCurrentForecast, fetchSwellPartitionWindow, fetchSwellSpectrumWindow, fetchBuoySnapshot, runBuoySnapshots} from "./components/data.js";
+import {currentForecastCard} from "./components/current-forecast.js";
 import {forecastCard, blendRows} from "./components/forecast.js";
 import {ratingCard, runsCard, stationCard, similarRuns, similarRunsCard, similarBuoyRuns, BUOY_LIMITS, camCard} from "./components/conditions.js";
 import {tideCardData, tideCard} from "./components/tides.js";
@@ -99,6 +100,7 @@ const windNow = (async function* () {
 
 ```js
 const hstDay = t => new Date(t - 10 * 3600e3).toISOString().slice(0, 10);
+const currentFc = fetchCurrentForecast("maliko", d3.range(3).map(k => hstDay(Date.now() + k * 86400e3)));
 const forecastRows = await fetchWindForecast("hookipa", d3.range(8).map(k => hstDay(Date.now() + k * 86400e3)));
 const hookipaToday = await fetchRecentWind("hookipa", 14).catch(() => []);
 // Kanaha's blend: PacIOOS from its own cell, the other models from Hoʻokipa's.
@@ -233,6 +235,8 @@ function buoyCard(readings, {snap = null, site = "pauwela", name = "Pauwela buoy
   const obs = [...kanahaToday.filter(d => !live.length || d.ts < live[0].ts), ...live];
   return forecastCard("kanaha", kanahaForecast, obs, {name: "Kanaha forecast", resize});
 })()}</div>
+
+<div class="grid grid-cols-1 spot-col">${currentForecastCard("maliko", currentFc, {name: "Current along Maliko → Kahului", resize})}</div>
 
 ```js
 // The cards above load their data after the browser has jumped to a #forecast

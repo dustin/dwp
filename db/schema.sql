@@ -656,6 +656,37 @@ CREATE TABLE run_current(
   computed_at TIMESTAMP WITH TIME ZONE
 );
 
+-- run_current's minutes (dwp #241), for the run page's line: each moving
+-- minute's current along (+ with, - against) and across the direction of
+-- travel, and whether it came from the hindcast. Published per run as
+-- runs/rider=<rider>/dwid=<id>/current.csv.
+CREATE TABLE run_current_minutes(
+  dwid UUID,
+  ts TIMESTAMP WITH TIME ZONE,
+  along_kn DOUBLE,
+  cross_kn DOUBLE,
+  hind BOOLEAN
+);
+
+-- The newest ocean current forecast along each run's route (dwp #241), for
+-- the Kīhei and Maliko pages: the mean over the route's model cells of the
+-- part along the run's heading (Kīhei 170°, Maliko to Kahului 280°) and the
+-- size of the part across it. Published per site and day like wind_forecast.
+CREATE OR REPLACE VIEW current_forecast AS
+with r(site, heading, la0, la1, lo0, lo1) as (
+  values ('kihei', 170, 20.66, 20.80, -156.50, -156.43),
+         ('maliko', 280, 20.92, 20.98, -156.46, -156.28)
+),
+f as (
+  select lat, lon, ts, arg_max(u, issued) as u, arg_max(v, issued) as v
+  from ocean_current where model = 'roms_hiig' group by all
+)
+select r.site, f.ts, (f.ts at time zone 'Pacific/Honolulu')::date as day,
+       round(avg(f.u * sin(radians(r.heading)) + f.v * cos(radians(r.heading))), 2) as along_kn,
+       round(avg(abs(f.u * cos(radians(r.heading)) - f.v * sin(radians(r.heading)))), 2) as cross_kn
+from f join r on f.lat between r.la0 and r.la1 and f.lon between r.lo0 and r.lo1
+group by all;
+
 -- What publish (dwp_publish.py) has put in S3, one row per object: key
 -- under the bucket, sha256 of the uncompressed CSV, size in S3, the JSON
 -- list of headers it went up with, the fingerprint of the database rows it was
