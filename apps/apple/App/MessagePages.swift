@@ -57,8 +57,12 @@ final class RunMessages: ObservableObject {
         // A full-screen message is over the pages: the press puts it away,
         // like a tap or the crown, rather than sending or pinning from a
         // page the rider can't see (#250).
+        // The land prompt is over them: the press does nothing, so it can't
+        // send, pin or arm Need help from a page the rider can't see (#259).
+        // The prompt's own buttons answer it.
+        if Recorder.shared.landAsk != nil { return }
         let nearby = Nearby.shared
-        if Recorder.shared.landAsk == nil, let h = nearby.hint(now: Date()), h.full {
+        if let h = nearby.hint(now: Date()), h.full {
             nearby.dismissHint(h.hint.id)
             WKInterfaceDevice.current().play(.click)
             return

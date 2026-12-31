@@ -110,8 +110,11 @@ object RunMessages {
         }
         // A full-screen message is over the pages: the press puts it away, like a tap or the crown, rather than
         // sending or pinning from a page the rider can't see (#250, as on the Apple Watch).
+        // The land ask is over them: the press does nothing, so it can't send, pin or arm Need help from a page the
+        // rider can't see (#259). The ask's own buttons answer it.
+        if (Recorder.ui.value.landAsk != null) return true
         val hint = Nearby.hint(System.currentTimeMillis() / 1000.0)
-        if (Recorder.ui.value.landAsk == null && hint != null && hint.full) {
+        if (hint != null && hint.full) {
             Nearby.dismissHint(hint.hint.id)
             buzz(longArrayOf(0, 15))
             return true
