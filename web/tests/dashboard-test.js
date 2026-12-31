@@ -64,7 +64,9 @@ function isOptionalDataRequest(url) {
   return (
     url === 'https://d2qwe1xndvncw9.cloudfront.net/runs/beach-lines.json' ||
     url === 'https://d2qwe1xndvncw9.cloudfront.net/runs/hub.json' ||
-    /^https:\/\/d2qwe1xndvncw9\.cloudfront\.net\/(wind|wind_forecast|swell_partition|swell_spectrum|cam_motion|cam_images)\/site%3D[^/]+\/day%3D[^/]+\/data\.csv$/.test(
+    // A run's ocean current (#241): only runs off Kīhei and the north shore have one.
+    /^https:\/\/d2qwe1xndvncw9\.cloudfront\.net\/runs\/rider%3D[^/]+\/dwid%3D[^/]+\/current\.csv$/.test(url) ||
+    /^https:\/\/d2qwe1xndvncw9\.cloudfront\.net\/(wind|wind_forecast|current_forecast|swell_partition|swell_spectrum|cam_motion|cam_images)\/site%3D[^/]+\/day%3D[^/]+\/data\.csv$/.test(
       url
     )
   );
