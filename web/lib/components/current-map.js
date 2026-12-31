@@ -2,7 +2,7 @@
 // layers menu, both off until turned on, and loaded only then.
 //  - "Current": arrows along the track every few minutes, pointing where
 //    the water was moving, as long as it was fast, green with the run, red
-//    against it, white when slack (current.csv's u_kn/v_kn and along_kn).
+//    against it, white when it's across the run or slack (current.csv's u_kn/v_kn and along_kn).
 //  - "Model current": the model's own points around the run (each ~4 km
 //    apart, current_grid.csv), at the 3-hourly step nearest the picked
 //    moment.
@@ -187,7 +187,7 @@ export function currentLayers({ load, points, map, ready, onLoaded }) {
     legend.innerHTML = [
       `<b>Ocean current</b>: arrows point the way the water moved; longer is faster (a full-size arrow is 1 kn).`,
       showTrack &&
-        `${swatch(FILL.with)}with you &nbsp;${swatch(FILL.against)}against you &nbsp;${swatch(FILL.slack)}slack (under 0.2 kn)`,
+        `${swatch(FILL.with)}with you &nbsp;${swatch(FILL.against)}against you &nbsp;${swatch(FILL.slack)}across you, or slack (under 0.2 kn your way)`,
       showGrid &&
         `${swatch("#f2f4f7")}the model's points${gridStep == null ? "" : `, at ${clock(gridStep)}`}`,
     ]
@@ -335,9 +335,11 @@ export function currentLayers({ load, points, map, ready, onLoaded }) {
       return {
         text:
           label === "slack"
-            ? "Current slack"
+            ? m.cross_kn >= 0.2
+              ? `Current across ${kn(m.cross_kn)}`
+              : "Current slack"
             : `Current ${label === "with" ? "with" : "against"} ${kn(m.along_kn)}`,
-        color: colorOf(m.along_kn),
+        color: label === "slack" ? "#ddd" : colorOf(m.along_kn),
         title: `${deg == null ? "" : `Water moving toward ${deg}°, `}${kn(m.cross_kn)} across the run${m.hind ? "" : " (forecast)"}`,
       };
     },
