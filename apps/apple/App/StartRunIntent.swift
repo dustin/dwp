@@ -27,6 +27,7 @@ struct StartRunIntent: StartWorkoutIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         Recorder.shared.wantsStart = true
+        RunMessages.pressSeen()  // the Action button reached the app: it's set up (#250)
         return .result()
     }
 }

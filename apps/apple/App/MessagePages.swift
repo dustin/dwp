@@ -49,8 +49,18 @@ final class RunMessages: ObservableObject {
 
     /// The Action button, during a run.
     func press() {
+        Self.pressSeen()
         if queued != nil {
             cancel()  // a second press while it waits is Undo
+            return
+        }
+        // A full-screen message is over the pages: the press puts it away,
+        // like a tap or the crown, rather than sending or pinning from a
+        // page the rider can't see (#250).
+        let nearby = Nearby.shared
+        if Recorder.shared.landAsk == nil, let h = nearby.hint(now: Date()), h.full {
+            nearby.dismissHint(h.hint.id)
+            WKInterfaceDevice.current().play(.click)
             return
         }
         switch showing {
@@ -72,6 +82,15 @@ final class RunMessages: ObservableObject {
         case .other:
             Recorder.shared.dropPin()
         }
+    }
+
+    /// When a press of the Action button last reached the app (#250): the
+    /// one sure sign it's set to Downwind Pro (Settings › Action Button ›
+    /// Workout). Kept on the watch only; StartRunIntent counts too.
+    static let seenKey = "action-button-seen"
+    static var actionSeen: Bool { UserDefaults.standard.object(forKey: seenKey) != nil }
+    static func pressSeen() {
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: seenKey)
     }
 
     /// A normal message: Undo for 5 s, then it goes. The wait doesn't
@@ -166,6 +185,11 @@ struct MessagePage: View {
             VStack(alignment: .leading, spacing: 1) {
                 if WatchKind.hasActionButton {
                     Text("◀ Action to send").foregroundStyle(.orange)
+                    // until a press has reached the app, it may not be set up for it (#250)
+                    if !RunMessages.actionSeen {
+                        Text("Not set up? Settings › Action Button › Workout › Downwind Pro")
+                            .foregroundStyle(.yellow).lineLimit(3).minimumScaleFactor(0.8)
+                    }
                 } else if WatchKind.mayDoubleTap {
                     Text("Double tap to send").foregroundStyle(.cyan)
                     Text("or hold the crown to unlock").foregroundStyle(.secondary)

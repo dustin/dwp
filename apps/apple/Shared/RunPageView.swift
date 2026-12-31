@@ -309,11 +309,19 @@ struct HintView: View {
                     dismiss()
                 }
             }
-            .onAppear { focused = true }
-            // the next message (a new view or the same one) takes the crown again
-            .onChange(of: hint.hint.id) { _, _ in
+            // Asking once on appear can be too early (#252): the run pages
+            // underneath would keep the crown, so a turn would turn their pages
+            // instead of putting this away, and with Water Lock on there's no tap
+            // to put it right. Ask at once and again for a couple of seconds; the
+            // next message (a new view or the same one) starts over.
+            .task(id: hint.hint.id) {
                 crown = 0
                 focused = true
+                for _ in 0..<8 {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard !Task.isCancelled else { return }
+                    focused = true
+                }
             }
         #else
         card

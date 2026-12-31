@@ -30,11 +30,14 @@ struct PinIntent: AppIntent {
     private static let log = Logger(subsystem: "pro.downwind.app.watch", category: "pins")
 
     /// Makes the pin the Action button's next action for the running workout.
+    @MainActor
     static func donate() async {
         do {
             try await StartRunIntent().donate(result: .result(actionButtonIntent: PinIntent()))
         } catch {
             log.error("couldn't give the Action button the pin: \(error.localizedDescription, privacy: .public)")
+            // in the run's recorder events too, for a press that didn't send (#250)
+            Recorder.shared.log("action-donate", error.localizedDescription)
         }
     }
 }

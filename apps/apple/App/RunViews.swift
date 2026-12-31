@@ -220,8 +220,8 @@ struct RunView: View {
                 // Water Lock blocks touches, so Stop is only a swipe away once it's off.
                 let l = WKInterfaceDevice.current().isWaterLockEnabled
                 if l != locked { locked = l }
-                // take the crown back once nothing else on screen wants it
-                if side == 0, !focused, recorder.landAsk == nil, nearby.hint(now: d)?.full != true { focused = true }
+                // the crown back to the pages once nothing covers them (#252)
+                if side == 0, !focused, !covered { focused = true }
                 // a message page left alone goes back to the run pages
                 switch at {
                 case .help, .message:
@@ -252,6 +252,18 @@ struct RunView: View {
         .onChange(of: wantsCompass) { _, w in nearby.point(w) }
         .onChange(of: at) { _, _ in tell() }
         .onChange(of: side) { _, _ in tell() }
+        // Something full-screen owns the crown while it's up, and the pages
+        // underneath must let go of it at once: a turn would turn their pages
+        // instead of answering it, and with Water Lock on a tap can't put that
+        // right (#252). They take it back once it's gone.
+        .onChange(of: covered) { _, c in
+            if c { focused = false } else if side == 0 { focused = true }
+        }
+    }
+
+    /// A full-screen message or the land prompt is over the pages.
+    private var covered: Bool {
+        recorder.landAsk != nil || nearby.hint(now: Date())?.full == true
     }
 
     /// The stack, showing the page the crown is on.
@@ -283,7 +295,8 @@ struct RunView: View {
         .id(at)
         .transition(.opacity)
         .overlay(alignment: .trailing) { Dots(slots: slots, at: at) }
-        .focusable()
+        // not while something covers them (#252): the crown is its
+        .focusable(!covered)
         .focused($focused)
         .digitalCrownRotation($crown, from: slots.first.map(Self.isHelp) == true ? -Self.spin - 0.5 : 0,
                               through: Double(max(slots.count - 1, 0)) * Self.perPage, by: nil,
@@ -294,9 +307,10 @@ struct RunView: View {
         .task(id: side) {
             guard side == 0 else { return }
             try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, !covered else { return }
             focused = true
         }
-        .onTapGesture { focused = true }
+        .onTapGesture { if !covered { focused = true } }
     }
 
     private static func isHelp(_ s: Slot) -> Bool { if case .help = s { return true } else { return false } }
