@@ -23,6 +23,7 @@
 import { html } from 'npm:htl';
 import { FileAttachment } from 'observablehq:stdlib';
 import * as hst from './hst.js';
+import { units } from './units.js';
 import { mapboxgl, mapStyle, setAccessToken, whenStyleReady } from './gl-map.js';
 import { choices, loadOverrides, seen, setOverride } from './dest-override.js';
 import { landDistance } from './land-distance.js';
@@ -76,8 +77,8 @@ export function bearing(a, b) {
 
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 const compass = deg => COMPASS[Math.round(deg / 22.5) % 16];
-const clock = hst.timeFormat('%H:%M');
-const dayClock = hst.timeFormat('%Y-%m-%d %H:%M');
+const clock = hst.timeFormat(units.clockSpec);
+const dayClock = hst.timeFormat(`${units.dateSpec} ${units.clockSpec}`);
 // A replay (dwp-live-replay) says so, with when the run it plays was.
 const replayNote = r => r ? `Replay of ${r.started ? dayClock(new Date(r.started * 1000)) : 'an earlier run'}` : null;
 
@@ -86,8 +87,8 @@ const replayNote = r => r ? `Replay of ${r.started ? dayClock(new Date(r.started
 let BEACHES = [];
 const beachesReady = FileAttachment('../data/beaches.json').json().then(b => { BEACHES = b; }).catch(() => {});
 
-// "640 m", "1.2 km", "12 km"
-export const meters = m => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 10e3 ? 1 : 0)} km`;
+// "640 m", "1.2 km", "12 km", in the viewer's units.
+export const meters = m => units.distanceRough(m);
 
 // The nearest beach to p and how far: {beach, d, dir (compass from the beach to p)}.
 export function nearest(p, beaches = BEACHES) {
@@ -116,7 +117,7 @@ export function place(p, { state = 'live', moving = false, beaches = BEACHES } =
 export function offCourse(s) {
   const r = s.route;
   if (s.state !== 'live' || r?.state !== 'off') return null;
-  const far = r.edge_m >= 1000 ? `${(r.edge_m / 1000).toFixed(1)} km` : `${Math.round(r.edge_m)} m`;
+  const far = meters(r.edge_m);
   return `Off course ${far}${r.side ? ` ${r.side}` : ''} · ${r.name}`;
 }
 
@@ -124,8 +125,8 @@ export function heading(dest, eta) {
   if (!dest) return null;
   const bits = [`→ ${dest.name}`];
   if (eta) {
-    bits.push(`${eta.km.toFixed(1)} km`);
-    bits.push(eta.minutes != null ? `${ago(eta.minutes * 60)} at ${eta.kmh.toFixed(1)} km/h` : 'not getting closer');
+    bits.push(`${units.distanceOf(eta.km * 1000).toFixed(1)} ${units.labels.distance}`);
+    bits.push(eta.minutes != null ? `${ago(eta.minutes * 60)} at ${units.speed(eta.kmh)}` : 'not getting closer');
   }
   return bits.join(' · ');
 }
@@ -431,7 +432,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     const to = s.destination ? (s.state === 'live' ? heading(shownDest(s), s.eta) : `→ ${shownDest(s).name}`) : 'No destination set';
     const name = names.get(rider) ?? rider;
     const lines = [name, to,
-      land == null ? 'Nearest land: …' : land === 0 ? 'On land' : `Nearest land: ${(land / 1000).toFixed(2)} km`];
+      land == null ? 'Nearest land: …' : land === 0 ? 'On land' : `Nearest land: ${units.distance(land)}`];
     const open = menu === rider;
     const key = JSON.stringify([lines, s.emoji, s.picked, open, open && s.points.size]);
     if (key !== infoKey) {
@@ -643,7 +644,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   }
 
   function card(rider, s, st, color) {
-    const where = me ? `${(distance(me, st.last) / 1000).toFixed(1)} km ${compass(bearing(me, st.last))} (${Math.round(bearing(me, st.last))}°) of you` : null;
+    const where = me ? `${meters(distance(me, st.last))} ${compass(bearing(me, st.last))} (${Math.round(bearing(me, st.last))}°) of you` : null;
     const when = s.state === 'ended' ? clock(new Date((s.ended ?? st.last.t) * 1000))
       : s.state === 'quiet' ? `${ago(st.age)} ago`
       : gpsOut(s, st) ? `no GPS for ${ago(st.age)}, still recording`
@@ -659,10 +660,10 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       <div class="live-name"><i></i><b>${s.emoji && !s.message?.urgent ? `${s.emoji} ` : ''}${names.get(rider) ?? rider}</b>
         <span class="muted live-sub" title=${sub}>${sub}</span></div>
       <div class="live-nums">
-        <span><b>${st.kmh != null ? st.kmh.toFixed(1) : '–'}</b> km/h</span>
-        <span><b>${st.max5 != null ? st.max5.toFixed(1) : '–'}</b> max 5 min</span>
+        <span><b>${st.kmh != null ? units.speedNum(st.kmh) : '–'}</b> ${units.labels.speed}</span>
+        <span><b>${st.max5 != null ? units.speedNum(st.max5) : '–'}</b> max 5 min</span>
         <span><b>${hr ?? '–'}</b> bpm</span>
-        <span><b>${st.km.toFixed(1)}</b> km</span>
+        <span><b>${units.distanceOf(st.km * 1000).toFixed(1)}</b> ${units.labels.distance}</span>
         <span><b>${ago(st.secs)}</b></span>
       </div>
       ${to ? html`<div class="live-to" title=${to}>${to}</div>` : ''}

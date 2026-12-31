@@ -105,7 +105,8 @@ export function outlook(site, rows, now = new Date()) {
 }
 
 const clsColor = c => CLASSES[c]?.color ?? 'var(--theme-foreground-faint)';
-const hourLabel = t => `${String(hstHour(t)).padStart(2, '0')}:00`;
+// The hour, on the viewer's clock (HST is a whole number of hours off UTC).
+const hourLabel = t => fmt.clock(new Date(Math.floor(+t / HOUR) * HOUR));
 const weekday = day => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', {weekday: 'short', timeZone: 'UTC'});
 
 // The "rest of today" card: the station so far, the forecast for the
@@ -130,10 +131,10 @@ export function forecastCard(site, rows, obs, {now = new Date(), name = 'Forecas
     const peak = d3.greatest(ahead, h => h.wavg);
     // A station with no good-wind table yet has no classes to judge by.
     summary = !ahead.some(h => h.cls)
-      ? html`Peaks near <b>${Math.round(peak.wavg)} kn</b> at ${hourLabel(peak.ts)} (${Math.round(peak.wdir)}°).`
+      ? html`Peaks near <b>${fmt.windWhole(peak.wavg)}</b> at ${hourLabel(peak.ts)} (${Math.round(peak.wdir)}°).`
       : ok.length
-      ? html`Rideable from about <b>${hourLabel(ok[0].ts)}</b> to <b>${hourLabel(ok.at(-1).ts)}</b>, peaking near <b>${Math.round(peak.wavg)} kn</b> at ${hourLabel(peak.ts)} (${Math.round(peak.wdir)}°).`
-      : html`Not rideable for the rest of today; peaks near ${Math.round(peak.wavg)} kn at ${hourLabel(peak.ts)} (${Math.round(peak.wdir)}°).`;
+      ? html`Rideable from about <b>${hourLabel(ok[0].ts)}</b> to <b>${hourLabel(ok.at(-1).ts)}</b>, peaking near <b>${fmt.windWhole(peak.wavg)}</b> at ${hourLabel(peak.ts)} (${Math.round(peak.wdir)}°).`
+      : html`Not rideable for the rest of today; peaks near ${fmt.windWhole(peak.wavg)} at ${hourLabel(peak.ts)} (${Math.round(peak.wdir)}°).`;
   }
 
   const seen = obs.filter(d => d.ts >= rise);
@@ -141,7 +142,7 @@ export function forecastCard(site, rows, obs, {now = new Date(), name = 'Forecas
   const chart = now > set || !daylight.length ? '' : resize(width => Plot.plot({
     width, height: 180, marginLeft: 28, marginBottom: 20,
     x: {type: 'time', domain: [rise, set], ticks: 6, tickFormat: fmt.clock, label: null},
-    y: {domain: [-2.5, yMax], ticks: [0, 10, 20, 30, 40].filter(t => t <= yMax), label: null, grid: true},
+    y: fmt.windY({domain: [-2.5, yMax], ticks: 4, label: null, grid: true}),
     marks: [
       Plot.rectY(ahead, {x1: h => new Date(+h.ts - HOUR / 2), x2: h => new Date(Math.min(+h.ts + HOUR / 2, +set)), y1: -2.5, y2: -0.8, fill: h => clsColor(h.cls)}),
       Plot.areaY(ahead, {x: 'ts', y1: h => h.wavg - err, y2: h => h.wavg + err, fill: 'var(--theme-foreground-focus)', fillOpacity: 0.1, curve: 'monotone-x'}),
@@ -150,7 +151,7 @@ export function forecastCard(site, rows, obs, {now = new Date(), name = 'Forecas
       Plot.lineY(seen, {x: 'ts', y: 'wavg', stroke: 'var(--theme-foreground)', strokeWidth: 1.5, curve: 'basis'}),
       Plot.ruleX([now], {stroke: 'var(--theme-foreground-muted)', strokeDasharray: '2,2'}),
       Plot.ruleY([15], {stroke: 'var(--theme-foreground-faint)', strokeDasharray: '2,3'}),
-      Plot.tip(ahead, Plot.pointerX({x: 'ts', y: 'wavg', title: h => `${hourLabel(h.ts)}  ${Math.round(h.wavg)} kn ± ${Math.round(err)}, ${Math.round(h.wdir)}°${h.cls ? ` · ${CLASSES[h.cls].label}` : ''}`})),
+      Plot.tip(ahead, Plot.pointerX({x: 'ts', y: 'wavg', title: h => `${hourLabel(h.ts)}  ${fmt.windWhole(h.wavg)} ± ${Math.round(fmt.windOf(err))}, ${Math.round(h.wdir)}°${h.cls ? ` · ${CLASSES[h.cls].label}` : ''}`})),
     ],
   }));
 
@@ -158,13 +159,13 @@ export function forecastCard(site, rows, obs, {now = new Date(), name = 'Forecas
     <h2>${name} <span class="muted" style="font-weight: normal">rest of today · sunset ${fmt.clock(set)}</span></h2>
     <div>${summary}</div>
     ${chart}
-    ${chart ? html`<div class="muted" style="font-size: 0.85em">Solid: the station today (grey, gusts). Dashed: the forecast, ± ${Math.round(err)} kn shaded, nudged ${offset >= 0 ? '+' : '−'}${Math.abs(offset).toFixed(1)} kn by what the station reads now.${ahead.some(h => h.cls) ? ' The strip is the expected wind class.' : ''}</div>` : ''}
+    ${chart ? html`<div class="muted" style="font-size: 0.85em">Solid: the station today (grey, gusts). Dashed: the forecast, ± ${fmt.windWhole(err)} shaded, nudged ${offset >= 0 ? '+' : '−'}${fmt.windNum(Math.abs(offset))} ${fmt.windLabel} by what the station reads now.${ahead.some(h => h.cls) ? ' The strip is the expected wind class.' : ''}</div>` : ''}
     ${days.length ? html`<div class="fc-days">${days.map(d => html`<div class="fc-day" style="--wq: ${clsColor(d.cls)}">
       <span class="muted">${d.day === today ? 'Today' : weekday(d.day)} ${d.day.slice(5)}</span>
-      <b>${Math.round(d.wavg)} kn · ${Math.round(d.wdir)}°</b>
+      <b>${fmt.windWhole(d.wavg)} · ${Math.round(d.wdir)}°</b>
       <span>${d.cls ? CLASSES[d.cls].label : ''}</span>
     </div>`)}</div>
-    <div class="muted" style="font-size: 0.85em">Coming afternoons, 12–16 average, typically within ${Math.round(cfg.typicalError.afternoon)} kn a day ahead; further out is rougher.</div>` : ''}
+    <div class="muted" style="font-size: 0.85em">Coming afternoons, 12–16 average, typically within ${fmt.windWhole(cfg.typicalError.afternoon)} a day ahead; further out is rougher.</div>` : ''}
   </div>`;
 }
 
@@ -189,16 +190,16 @@ export function forecastMini(site, rows, obs, {now = new Date(), name, href, day
   let line;
   if (now > w.set) line = html`<span class="nav-muted">Dark for today</span>`;
   else if (!w.ahead.length) line = html`<span class="nav-muted">No forecast for today yet</span>`;
-  else if (w.ok.length) line = html`${hourLabel(w.ok[0].ts)}–${hourLabel(w.ok.at(-1).ts)} <span class="unit">~${Math.round(w.peak.wavg)} kn ${Math.round(w.peak.wdir)}° ${CLASSES[w.peak.cls].label}</span>`;
-  else line = html`<span class="unit">Not rideable today · peak ~${Math.round(w.peak.wavg)} kn</span>`;
+  else if (w.ok.length) line = html`${hourLabel(w.ok[0].ts)}–${hourLabel(w.ok.at(-1).ts)} <span class="unit">~${fmt.windWhole(w.peak.wavg)} ${Math.round(w.peak.wdir)}° ${CLASSES[w.peak.cls].label}</span>`;
+  else line = html`<span class="unit">Not rideable today · peak ~${fmt.windWhole(w.peak.wavg)}</span>`;
   const t0 = +w.rise, t1 = +w.set, pct = t => `${(100 * (t - t0) / (t1 - t0)).toFixed(2)}%`;
-  const strip = w.daylight.length && now <= w.set ? html`<div class="fc-strip">${w.daylight.map(h => html`<span style="left: ${pct(Math.max(t0, +h.ts - HOUR / 2))}; right: calc(100% - ${pct(Math.min(t1, +h.ts + HOUR / 2))}); background: ${clsColor(h.cls)}; opacity: ${h.ts < now ? 0.35 : 1}" title="${hourLabel(h.ts)} ${Math.round(h.wavg)} kn ${Math.round(h.wdir)}°${h.cls ? ` · ${CLASSES[h.cls].label}` : ''}"></span>`)}
+  const strip = w.daylight.length && now <= w.set ? html`<div class="fc-strip">${w.daylight.map(h => html`<span style="left: ${pct(Math.max(t0, +h.ts - HOUR / 2))}; right: calc(100% - ${pct(Math.min(t1, +h.ts + HOUR / 2))}); background: ${clsColor(h.cls)}; opacity: ${h.ts < now ? 0.35 : 1}" title="${hourLabel(h.ts)} ${fmt.windWhole(h.wavg)} ${Math.round(h.wdir)}°${h.cls ? ` · ${CLASSES[h.cls].label}` : ''}"></span>`)}
     <i style="left: ${pct(Math.min(t1, Math.max(t0, +now)))}"></i></div>
     <div class="fc-strip-ends nav-muted"><span>${fmt.clock(w.rise)}</span><span>${fmt.clock(w.set)}</span></div>` : '';
   const body = html`<h2>${name} forecast <span class="nav-card-arrow">→</span></h2>
     <div class="nav-lead">${line}</div>
     ${strip}
-    ${coming.length ? html`<div class="fc-minidays">${coming.map(d => html`<span class="fc-miniday" style="--wq: ${clsColor(d.cls)}"><span class="nav-muted">${weekday(d.day)}</span> ${Math.round(d.wavg)} kn ${d.cls ? CLASSES[d.cls].label : ''}</span>`)}</div>` : ''}`;
+    ${coming.length ? html`<div class="fc-minidays">${coming.map(d => html`<span class="fc-miniday" style="--wq: ${clsColor(d.cls)}"><span class="nav-muted">${weekday(d.day)}</span> ${fmt.windWhole(d.wavg)} ${d.cls ? CLASSES[d.cls].label : ''}</span>`)}</div>` : ''}`;
   return href ? html`<a class="card nav-card" href=${href}>${body}</a>` : html`<div class="card">${body}</div>`;
 }
 
@@ -225,18 +226,18 @@ export function finishCard(rows, obs, {now = new Date(), resize, site = "wailea"
   const yMax = Math.max(20, d3.max(seen, d => d.wgust) ?? 0, d3.max(ahead, h => h.wavg) ?? 0);
   return html`<div class="card fc-card">${title}
     <div>${marks.length
-      ? html`Model says ${marks.map((h, i) => html`${i ? ', ' : ''}<b>${Math.round(h.wavg)} kn</b> at ${hourLabel(h.ts)} (${Math.round(h.wdir)}°)`)}.`
-      : html`Model says ~${Math.round(ahead.at(-1).wavg)} kn by ${hourLabel(ahead.at(-1).ts)}.`}</div>
+      ? html`Model says ${marks.map((h, i) => html`${i ? ', ' : ''}<b>${fmt.windWhole(h.wavg)}</b> at ${hourLabel(h.ts)} (${Math.round(h.wdir)}°)`)}.`
+      : html`Model says ~${fmt.windWhole(ahead.at(-1).wavg)} by ${hourLabel(ahead.at(-1).ts)}.`}</div>
     ${resize(width => Plot.plot({
       width, height: 140, marginLeft: 28, marginBottom: 20,
       x: {type: 'time', domain: [rise, set], ticks: 6, tickFormat: fmt.clock, label: null},
-      y: {domain: [0, yMax], ticks: [0, 10, 20, 30].filter(t => t <= yMax), label: null, grid: true},
+      y: fmt.windY({domain: [0, yMax], ticks: 3, label: null, grid: true}),
       marks: [
         Plot.lineY(hours, {x: 'ts', y: 'wavg', stroke: 'var(--theme-foreground-focus)', strokeDasharray: '5,4', strokeWidth: 2, curve: 'monotone-x'}),
         Plot.lineY(seen, {x: 'ts', y: 'wgust', stroke: 'var(--theme-foreground-faint)', strokeWidth: 1, curve: 'basis'}),
         Plot.lineY(seen, {x: 'ts', y: 'wavg', stroke: 'var(--theme-foreground)', strokeWidth: 1.5, curve: 'basis'}),
         Plot.ruleX([now], {stroke: 'var(--theme-foreground-muted)', strokeDasharray: '2,2'}),
-        Plot.tip(hours, Plot.pointerX({x: 'ts', y: 'wavg', title: h => `${hourLabel(h.ts)}  ${Math.round(h.wavg)} kn, ${Math.round(h.wdir)}° (model)`})),
+        Plot.tip(hours, Plot.pointerX({x: 'ts', y: 'wavg', title: h => `${hourLabel(h.ts)}  ${fmt.windWhole(h.wavg)}, ${Math.round(h.wdir)}° (model)`})),
       ],
     }))}
     <div class="muted" style="font-size: 0.85em">${note} Not yet checked against what the finish actually does.</div>

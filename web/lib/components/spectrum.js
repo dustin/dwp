@@ -141,7 +141,7 @@ function partitionBrackets(partitions, yMax) {
       dx: 4,
       textAnchor: 'start',
       fontSize: 10,
-      text: d => `${d.height.toFixed(1)}' @ ${d.period.toFixed(0)}s ${compassPoint(d.direction)}`,
+      text: d => `${fmt.heightShort(d.height)} @ ${d.period.toFixed(0)}s ${compassPoint(d.direction)}`,
     }),
   ];
 }

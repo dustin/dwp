@@ -80,12 +80,12 @@ function activityCard(a) {
       a.downwinds && a.downwinds !== a.outings ? ` · ${fmt.comma(a.downwinds)} downwinds` : ""}</div>
     <div class="act-nums">
       <div>${fmt.comma(Math.round(a.hours))} h<small>on water</small></div>
-      <div>${fmt.comma(Math.round(a.km))} km<small>distance</small></div>
+      <div>${fmt.distanceKm(a.km, 0)}<small>distance</small></div>
     </div>
     <div class="act-kv">
       ${row("Last", fmt.relativeTime(a.last))}
-      ${row("Longest", `${a.longest.toFixed(1)} km`)}
-      ${row("Best km", a.best1k ? fmt.paceNoUnit(a.best1k) : null)}
+      ${row("Longest", `${fmt.distanceKm(a.longest, 1)}`)}
+      ${row("Best km", a.best1k ? fmt.kmTime(a.best1k) : null)}
       ${row("Board", a.boards.join(", "))}
       ${row("Foil", a.foils.join(", "))}
       ${row("Where", a.regions.join(", "))}
@@ -94,14 +94,14 @@ function activityCard(a) {
 }
 ```
 
-<div class="muted act-span">${fmt.comma(runs.length)} ${downwindOnly ? "downwinds" : "outings"}, ${hst.timeFormat("%Y-%m-%d")(first)} to ${hst.timeFormat("%Y-%m-%d")(last)}</div>
+<div class="muted act-span">${fmt.comma(runs.length)} ${downwindOnly ? "downwinds" : "outings"}, ${fmt.date(first)} to ${fmt.date(last)}</div>
 
 <div class="stat-row-label">Totals <span class="legend">${acts.map(a => htl.html`<span><span class="region-swatch" style=${`background:${a.color}`}></span>${a.name}</span>`)}</span></div>
 
 <div class="grid grid-cols-3" style="grid-auto-rows: auto;">
   <div class="card"><h2>Outings</h2><span class="big">${fmt.comma(runs.length)}</span>${splitBar(a => a.outings)}</div>
   <div class="card"><h2>Time on Water</h2><span class="big">${fmt.comma(Math.round(d3.sum(acts, a => a.hours)))} h</span>${splitBar(a => a.hours)}</div>
-  <div class="card"><h2>Distance</h2><span class="big">${fmt.comma(Math.round(d3.sum(acts, a => a.km)))} km</span>${splitBar(a => a.km)}</div>
+  <div class="card"><h2>Distance</h2><span class="big">${fmt.distanceKm(d3.sum(acts, a => a.km), 0)}</span>${splitBar(a => a.km)}</div>
 </div>
 
 <div class="stat-row-label">By activity</div>

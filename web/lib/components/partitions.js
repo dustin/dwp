@@ -76,7 +76,7 @@ export function renderPartitionBubbles(
       marginLeft: 50,
       x: { type: 'time', label: null, tickFormat: fmt.timeTick },
       y: { label: 'Period (s)', grid: true },
-      r: { label: 'Height (ft)', domain: rDomain, range: [3, 22] },
+      r: { label: `Height (${fmt.heightLabel})`, transform: fmt.heightOf, domain: rDomain?.map(fmt.heightOf), range: [3, 22] },
       color: DIRECTION_COLOR,
       marks: [
         ...runMarks,
@@ -90,7 +90,7 @@ export function renderPartitionBubbles(
           fillOpacity: d => (leadIn(d) ? 0.3 : 0.85),
           strokeOpacity: d => (leadIn(d) ? 0.4 : 1),
           title: d =>
-            `${leadIn(d) ? 'Before the run\n' : ''}${fmt.timestamp(d.ts)}\n${d.height.toFixed(1)}' @ ${d.period.toFixed(1)}s from ${formatDirection(d.direction)}`,
+            `${leadIn(d) ? 'Before the run\n' : ''}${fmt.timestamp(d.ts)}\n${fmt.heightShort(d.height)} @ ${d.period.toFixed(1)}s from ${formatDirection(d.direction)}`,
         }),
         // Arrow shows where each wave system is heading (direction + 180),
         // matching the arrow convention used for wind/swell elsewhere in
@@ -156,7 +156,7 @@ export function renderPartitionCompass(values, { size = 320, title = 'Current Sw
     });
 
     const label = d =>
-      `${d.rank === 1 ? 'Overall sea state' : 'Swell'}\n${d.height.toFixed(1)}' @ ${d.period.toFixed(1)}s from ${formatDirection(d.direction)}`;
+      `${d.rank === 1 ? 'Overall sea state' : 'Swell'}\n${fmt.heightShort(d.height)} @ ${d.period.toFixed(1)}s from ${formatDirection(d.direction)}`;
 
     return Plot.plot({
       title,
@@ -223,7 +223,7 @@ export function renderPartitionCompass(values, { size = 320, title = 'Current Sw
             {
               x: 'x1',
               y: 'y1',
-              text: d => `${d.height.toFixed(1)}' ${d.period.toFixed(0)}s`,
+              text: d => `${fmt.heightShort(d.height)} ${d.period.toFixed(0)}s`,
               fontSize: 10,
               fontWeight: 'bold',
               dy,

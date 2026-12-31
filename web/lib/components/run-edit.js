@@ -100,7 +100,7 @@ export function trimPanel({ meta, recorded, trim, pending, on }) {
   const cutText = (from, to) => {
     const s = to.tsi - from.tsi;
     const m = d3.sum(d3.pairs(all.slice(all.indexOf(from), all.indexOf(to) + 1)), ([a, b]) => metres(a, b));
-    return s < 1 ? 'cuts nothing' : `cuts ${fmt.seconds(s)}, ${(m / 1000).toFixed(2)} km`;
+    return s < 1 ? 'cuts nothing' : `cuts ${fmt.seconds(s)}, ${fmt.distanceKm(m / 1000, 2)}`;
   };
   const when = d => fmt.time(new Date(d.tsi * 1000));
   function labels() {
@@ -390,7 +390,7 @@ export function splitPanel({ meta, recorded, prev, next, pending, on }) {
   const part = (a, b) => {
     const m = d3.sum(d3.pairs(pts.slice(a, b + 1)), ([p, q]) => metres(p, q));
     return html`<b>${fmt.clock(new Date(pts[a].tsi * 1000))}–${fmt.clock(new Date(pts[b].tsi * 1000))}</b>
-      <span class="muted">(${fmt.seconds(pts[b].tsi - pts[a].tsi)}, ${(m / 1000).toFixed(2)} km)</span>`;
+      <span class="muted">(${fmt.seconds(pts[b].tsi - pts[a].tsi)}, ${fmt.distanceKm(m / 1000, 2)})</span>`;
   };
   function labels() {
     firstLabel.replaceChildren(html`<span style="color: ${KEPT_COLOR}">●</span> First part ${part(0, at - 1)}`);
@@ -678,7 +678,7 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
   function drawTable() {
     const rows = sorted();
     table.replaceChildren(html`<tr class="muted" style="text-align: left">
-      <th>Pin</th><th></th><th>Time</th><th>km</th><th>Speed</th><th style="width: 45%">Title and description</th><th></th></tr>`,
+      <th>Pin</th><th></th><th>Time</th><th>${fmt.distanceLabel}</th><th>Speed</th><th style="width: 45%">Title and description</th><th></th></tr>`,
     ...rows.map((p, n) => {
       const i = at(p.t);
       const note = html`<input type="text" maxlength=${PIN_NOTE_MAX} placeholder="Title (Whale)"
@@ -697,7 +697,7 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
         <td style=${gone}>${n + 1}</td>
         <td>${iconButton(p)}</td>
         <td style=${`white-space: nowrap; ${gone}`}>${along(p) && !p.deleted ? nudge(p, -1) : ''}${p.added ? timeInput(p) : fmt.time(new Date(p.t * 1000))}${along(p) && !p.deleted ? nudge(p, 1) : ''}${moved ? html` <span class="muted">${moved}</span>` : ''}</td>
-        <td style=${gone}>${km[i].toFixed(1)}</td>
+        <td style=${gone}>${fmt.distanceOf(km[i] * 1000).toFixed(1)}</td>
         <td style=${gone}>${all[i].speed != null ? fmt.speed(all[i].speed) : ''}</td>
         <td>${note}${desc}</td>
         <td style="white-space: nowrap">${p.added && !along(p) && !p.deleted ? html`<button class="dwp-edit-inline"

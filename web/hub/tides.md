@@ -64,9 +64,9 @@ const card = spot => {
     svg = renderTideChart(s, ex, {start, end, now, width: holder.clientWidth || 640});
     slot.replaceChildren(svg);
     head.textContent = now >= start && now < end ? `${fmt.clock(now)} ${nowSummary(s, ex, now)}` : "";
-    foot.textContent = `${STATIONS[spot.station].name}${level == null ? "" : ` · enough at ${level.toFixed(1)}′`}`;
+    foot.textContent = `${STATIONS[spot.station].name}${level == null ? "" : ` · enough at ${fmt.heightShort(level)}`}`;
     // A spot without a level still gets a handle, parked at 1′, to add one.
-    handle.textContent = level == null ? "⇕ set" : `⇕ ${level.toFixed(1)}′`;
+    handle.textContent = level == null ? "⇕ set" : `⇕ ${fmt.heightShort(level)}`;
     handle.classList.toggle("unset", level == null);
     handle.style.top = `${svg.scale("y").apply(level ?? 1)}px`;
   };
@@ -99,4 +99,4 @@ for (const [region, spots] of d3.group(SPOTS, s => s.region)) {
 }
 ```
 
-<p class="muted">NOAA CO-OPS predictions, feet above MLLW.</p>
+<p class="muted">NOAA CO-OPS predictions, ${fmt.heightLabel === "ft" ? "feet" : "meters"} above MLLW.</p>

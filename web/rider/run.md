@@ -235,7 +235,7 @@ import {downloadGpx} from "./components/gpx.js";
     const rows = editHistory(runMeta.id);
     const color = s => ["conflict", "refused", "failed"].includes(s) ? "var(--theme-red, #d73a49)"
       : ["applied", "same"].includes(s) ? "var(--theme-green, #2ea043)" : "var(--theme-foreground-muted)";
-    const day = t => new Date(t * 1000).toLocaleString("sv-SE", {timeZone: "Pacific/Honolulu"}).slice(0, 16);
+    const day = t => fmt.minuteStamp(t * 1000);
     return html`<div>
       ${rows.length ? rows.map(r => html`<div style="margin: 0 0 8px">
         <div>${r.what}</div>
@@ -250,12 +250,12 @@ import {downloadGpx} from "./components/gpx.js";
   // Delete (the deleted field): asked once, then gone from the lists at the
   // next publish. Restore here, or under Recently deleted on the rider's
   // page, imports its upload again.
-  const day = new Date(+runMeta.ts).toLocaleString("en-US", {timeZone: "Pacific/Honolulu", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false});
+  const day = fmt.minuteStamp(+runMeta.ts);
   const summary = {label: `${day}${runMeta.start_beach ? ` from ${runMeta.start_beach}` : ""}`, km: runMeta.distance_km, sec: runMeta.duration_sec};
   const deleteItem = () => html`<a href="#" class="dwp-edit-delete" onclick=${e => {
     e.preventDefault();
     editMenu.open = false;
-    if (!confirm(`Delete ${summary.label}, ${(summary.km ?? 0).toFixed(1)} km, ${fmt.seconds(summary.sec)}?\n\nYou can bring it back from Recently deleted for 30 days, without trims, top speed fixes, activity or pin changes made since.`)) return;
+    if (!confirm(`Delete ${summary.label}, ${fmt.distanceKm(summary.km ?? 0)}, ${fmt.seconds(summary.sec)}?\n\nYou can bring it back from Recently deleted for 30 days, without trims, top speed fixes, activity or pin changes made since.`)) return;
     deleteRun(runMeta.id, summary, refused).then(draw);
     open = null;
     note = html`<span>Deleted. It leaves your runs once published. <button class="dwp-edit-inline" onclick=${() => {
@@ -413,7 +413,7 @@ function formatIndividualSwells(ts) {
 
 <div>${borrowed ? html`<p style="color: var(--theme-foreground-muted)"><b>This run has no recording of its own.</b> The gray dashed line is ${runMeta.borrowed_route || "another rider's track of the same ride"}. Distance and total time come from it; speeds, heart rate and foiling stats are left out, since they'd be someone else's.</p>` : ""}</div>
 
-<div>${synthSummary ? html`<p style="color: var(--theme-foreground-muted)"><b>Part of this track is synthesized.</b> The recording stopped at ${fmt.time(synthSummary.from)}; the gray dashed line is a guess at the rest, from a similar run fitted to where and when the run ended. Distance and total time include its ${synthSummary.km.toFixed(2)} km and ${fmt.seconds(synthSummary.sec)}; speeds, heart rate and foiling stats only use the recorded part.</p>` : ""}</div>
+<div>${synthSummary ? html`<p style="color: var(--theme-foreground-muted)"><b>Part of this track is synthesized.</b> The recording stopped at ${fmt.time(synthSummary.from)}; the gray dashed line is a guess at the rest, from a similar run fitted to where and when the run ended. Distance and total time include its ${fmt.distanceKm(synthSummary.km, 2)} and ${fmt.seconds(synthSummary.sec)}; speeds, heart rate and foiling stats only use the recorded part.</p>` : ""}</div>
 
 <div class="card run-map-card"><div class="run-map-slot">${resize(width => renderRun(width, [runTrack], callouts, {
   // The wind at the hovered point (dwp #115).
@@ -531,16 +531,16 @@ const currentSum = currentSummary(runCurrent);
   </div>` : ""}
   <div class="card">
     <h2>Distance Traveled${synthSummary ? "*" : ""}</h2>
-    <span class="big">${runMeta.distance_km.toFixed(2)} km</span>
-    ${synthSummary ? html`<div style="color: var(--theme-foreground-muted); font-size: 0.85em">* includes ${synthSummary.km.toFixed(2)} km synthesized</div>` : ""}
+    <span class="big">${fmt.distanceKm(runMeta.distance_km, 2)}</span>
+    ${synthSummary ? html`<div style="color: var(--theme-foreground-muted); font-size: 0.85em">* includes ${fmt.distanceKm(synthSummary.km, 2)} synthesized</div>` : ""}
   </div>
   ${show.foil ? html`<div class="card">
     <h2>Distance Traveled on Foil</h2>
-    <span class="big">${known(runMeta.distance_on_foil, d => `${(d / 1000).toFixed(2)} km (${(runMeta.pct_dist_on_foil * 100).toFixed(0)}%)`)}</span>
+    <span class="big">${known(runMeta.distance_on_foil, d => `${fmt.distanceKm(d / 1000, 2)} (${(runMeta.pct_dist_on_foil * 100).toFixed(0)}%)`)}</span>
   </div>` : ""}
   ${show.foilDownwind ? html`<div class="card">
     <h2>First Paddle Up</h2>
-    <span class="big">${noRecorded ? "—" : runMeta.distance_to_first_paddle_up ? (runMeta.distance_to_first_paddle_up).toFixed(0) + " meters" : "LOL"}</span>
+    <span class="big">${noRecorded ? "—" : runMeta.distance_to_first_paddle_up ? fmt.distanceM(runMeta.distance_to_first_paddle_up) : "LOL"}</span>
   </div>` : ""}
   ${show.foilDownwind ? html`<div class="card">
     <h2>Paddle Ups</h2>
@@ -552,12 +552,12 @@ const currentSum = currentSummary(runCurrent);
   </div>
   <div class="card">
     <h2>Best km</h2>
-    <span class="big">${known(runMeta.max_speed_1k, fmt.paceNoUnit)}</span>
+    <span class="big">${known(runMeta.max_speed_1k, fmt.kmTime)}</span>
   </div>
   ${runMeta.course_sec != null ? html`<div class="card">
     <h2>Course Time</h2>
     <span class="big">${fmt.seconds(runMeta.course_sec)}</span>
-    <div style="color: var(--theme-foreground-muted); font-size: 0.85em">${runMeta.start_beach} start line to ${runMeta.end_beach} finish line, ${(runMeta.course_distance / 1000).toFixed(2)} km</div>
+    <div style="color: var(--theme-foreground-muted); font-size: 0.85em">${runMeta.start_beach} start line to ${runMeta.end_beach} finish line, ${fmt.distanceKm(runMeta.course_distance / 1000, 2)}</div>
   </div>` : ""}
   ${onCourse ? html`<a class="card" style="color: inherit; text-decoration: none" href=${courseHref(onCourse.course) + (runMeta.activity ? `&activity=${encodeURIComponent(runMeta.activity)}` : "")}>
     <h2>On This Course</h2>
@@ -567,7 +567,7 @@ const currentSum = currentSummary(runCurrent);
   ${show.foilDownwind ? html`<div class="card">
     <h2>Longest Continuous Foiling Segment</h2>
     <span class="big">
-        ${known(runMeta.longest_segment_distance, d => `${(d / 1000).toFixed(2)} km / ${fmt.timeDiff(runMeta.longest_segment_start, runMeta.longest_segment_end)}`)}
+        ${known(runMeta.longest_segment_distance, d => `${fmt.distanceKm(d / 1000, 2)} / ${fmt.timeDiff(runMeta.longest_segment_start, runMeta.longest_segment_end)}`)}
     </span>
   </div>` : ""}
   ${waves.length ? html`<div class="card">
@@ -577,7 +577,7 @@ const currentSum = currentSummary(runCurrent);
   </div>` : ""}
   <div class="card">
     <h2>Furthest From Land</h2>
-    <span class="big">${known(runMeta.max_distance, d => `${(d / 1000).toFixed(2)} km`)}</span>
+    <span class="big">${known(runMeta.max_distance, d => fmt.distanceKm(d / 1000, 2))}</span>
   </div>
   <div class="card">
     <h2>${noRecorded || !show.foilDownwind ? "Heart Rate" : "Foiling Heart Rate"}</h2>
@@ -596,7 +596,7 @@ const currentSum = currentSummary(runCurrent);
   ${show.downwind ? html`<div class="card">
     <h2>Experience Going In</h2>
     <span class="big">${fmt.hours(runMeta.sec_before)}</span>
-    <div class="muted">${fmt.hours(runMeta.foil_sec_before)} on foil · ${fmt.comma(Math.round(runMeta.odometer_km))} km (${fmt.comma(Math.round(runMeta.foil_km_before))} on foil) · run #${fmt.comma(runMeta.runs_before + 1)}</div>
+    <div class="muted">${fmt.hours(runMeta.foil_sec_before)} on foil · ${fmt.distanceKm(runMeta.odometer_km, 0)} (${fmt.distanceKm(runMeta.foil_km_before, 0)} on foil) · run #${fmt.comma(runMeta.runs_before + 1)}</div>
   </div>` : ""}
 </div>
 
@@ -642,7 +642,7 @@ const waves = allWaves.filter(w => w.sec >= waveMin);
 ```
 
 ```js
-if (allWaves.length) display(html`<p class="muted">${show.foil ? `Rides up on the foil, over 11 km/h for ${waveMin} s or more.` : `Rides at least twice the pace you were paddling around them, 10 km/h or faster, for ${waveMin} s or more.`} ${waves.length ? "Tap one to see it on the map." : ""}</p>
+if (allWaves.length) display(html`<p class="muted">${show.foil ? `Rides up on the foil, over ${fmt.speedWhole(11)} for ${waveMin} s or more.` : `Rides at least twice the pace you were paddling around them, ${fmt.speedWhole(10)} or faster, for ${waveMin} s or more.`} ${waves.length ? "Tap one to see it on the map." : ""}</p>
 <ol style="padding-left: 1.6em; max-width: 40em">${waves.map((w, i) => html`<li style="margin: 0.25em 0">
   <a href="#wave-${i + 1}" onclick=${e => { e.preventDefault(); history.replaceState(null, "", `#wave-${i + 1}`); showWave(i); }}><b>${fmt.time(new Date(w.t * 1000))}</b></a> · ${fmt.seconds(w.sec)} · ${fmt.distanceM(w.meters)} ·
   up to <b>${fmt.speed(w.top)}</b>${show.foil ? "" : html` <span class="muted">(${w.times.toFixed(1)}× your ${fmt.speed(w.pace)} paddling)</span>`}
@@ -692,7 +692,7 @@ function segmentTip(d) {
     noRecorded ? html`<p>No GPS track, so no speed over time.</p>` :
     resize(width => Plot.plot({
         title: "Speed",
-        width, x: {tickFormat: fmt.clock},
+        width, x: {tickFormat: fmt.clock}, y: fmt.speedScale,
         marks: [
             Plot.areaY(runCsv, { x: "ts", y: d => d.speed <= foilKph ? d.speed : null, fill: offColors.fill, stroke: "none" }),
             Plot.areaY(runCsv, { x: "ts", y: d => d.speed > foilKph  ? d.speed : null, fill: "#030", stroke: "none" }),
@@ -740,7 +740,7 @@ const foilSpeed = foilingSpeed(runMeta);
     </div>
     <div class="card">
       <h2>Best km</h2>
-      <span class="big">${known(runMeta.max_speed_1k, fmt.paceNoUnit)}</span>
+      <span class="big">${known(runMeta.max_speed_1k, fmt.kmTime)}</span>
     </div>
 </div>
 
@@ -753,7 +753,7 @@ wind && wind.length > 0
       color: { legend: true },
       width,
       x: {tickFormat: fmt.clock},
-      y: { domain: [0, d3.max(wind, d => Math.max(d.wavg, d.wgust)) * 1.1] },
+      y: { ...fmt.windScale, domain: [0, fmt.windOf(d3.max(wind, d => Math.max(d.wavg, d.wgust))) * 1.1] },
       marks: [
         Plot.areaY(wind, { x: "ts", y: "wgust", curve: 'basis', fill: "#dbeafe", fillOpacity: 0.3 }),
         Plot.areaY(wind, { x: "ts", y: "wavg",  curve: 'basis', fill: "#93c5fd", fillOpacity: 0.4 }),
@@ -773,7 +773,7 @@ wind && wind.length > 0
           x: "ts",
           y: "wavg",
           fontSize: 15,
-          title: d => `${fmt.time(d.ts)}: ${d.wavg.toFixed(1)} knots @ ${Math.round(d.wdir)}°`
+          title: d => `${fmt.time(d.ts)}: ${fmt.windValue(d.wavg)} @ ${Math.round(d.wdir)}°`
         }))
       ]
     }))
@@ -940,7 +940,7 @@ swell.length > 0
 ## Splits
 
 ```js
-const splits = tl.computeSplits(runCsv);
+const splits = tl.computeSplits(runCsv, fmt.distanceUnitM);
 ```
 
 ```js
@@ -948,10 +948,10 @@ noRecorded ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSpl
 ```
 
 <div class="card">${
-  noRecorded ? html`<p>No GPS track, so no speed by km.</p>` : lazyResize((width) => Plot.plot({
+  noRecorded ? html`<p>No GPS track, so no speed by ${fmt.distanceLabel}.</p>` : lazyResize((width) => Plot.plot({
       title: "Speed",
       color: { legend: true },
-      width, x: { interval: 1, label: "km" },
+      width, x: { interval: 1, label: fmt.distanceLabel }, y: fmt.speedScale,
       marks: [
         Plot.rect(splits,{x:"split",y1:"min_speed",y2:"max_speed", fill: "green", opacity: 0.2,
           title: d => `${fmt.speedNoUnit(d.min_speed)}–${fmt.speed(d.max_speed)}\n${fmt.pace(d.avg_speed)}\n${fmt.speed(d.avg_speed)} avg`
@@ -963,13 +963,14 @@ noRecorded ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSpl
 }</div>
 
 <div class="card">${
-  noRecorded ? html`<p>No GPS track, so no pace by km.</p>` : lazyResize((width) => Plot.plot({
+  noRecorded ? html`<p>No GPS track, so no pace by ${fmt.distanceLabel}.</p>` : lazyResize((width) => Plot.plot({
       title: "Pace",
       color: { legend: true },
       clip: true,
       // Foil paces sit under 5 min/km; a paddle's are slower (dwp #118).
-      y: { domain: [1, show.foil ? Math.min(5, Math.max(...splits.map(d => d.avg_pace))) : Math.max(...splits.map(d => d.avg_pace))]},
-      width, x: { interval: 1, label: "km" },
+      // avg_pace is per split, so per mile in miles.
+      y: { domain: [1, show.foil ? Math.min(5 * fmt.distanceUnitM / 1000, Math.max(...splits.map(d => d.avg_pace))) : Math.max(...splits.map(d => d.avg_pace))]},
+      width, x: { interval: 1, label: fmt.distanceLabel },
       marks: [
         Plot.barY(splits,{x:"split",y:"avg_pace", fill: "green", opacity: 0.2,
           title: (d => `${fmt.pace(d.avg_speed)}\n${fmt.speed(d.avg_speed)}`) }),
@@ -980,10 +981,10 @@ noRecorded ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSpl
 }</div>
 
 <div class="card">${
-  noRecorded ? html`<p>No GPS track, so no heart rate by km.</p>` : !hasHr ? html`<p>No heart rate recorded.</p>` : lazyResize((width) => Plot.plot({
+  noRecorded ? html`<p>No GPS track, so no heart rate by ${fmt.distanceLabel}.</p>` : !hasHr ? html`<p>No heart rate recorded.</p>` : lazyResize((width) => Plot.plot({
       title: "Heart Rate",
       color: { legend: true },
-      width, x: { interval: 1, label: "km" },
+      width, x: { interval: 1, label: fmt.distanceLabel },
       marks: [
         Plot.rect(splits,{x:"split",y1:"min_hr",y2:"max_hr", fill: 'red', opacity: 0.2,
           title: d => `${d.min_hr} - ${d.max_hr} bpm`
@@ -1005,13 +1006,13 @@ lazyResize((width) => {
     color: { legend: true },
     width,
     x: {tickFormat: fmt.clock},
-    y: { label: "Speed (knots)" },
+    y: { ...fmt.speedScale, label: `Speed (${fmt.speedLabel})` },
     marks: [
     Plot.areaY(runCsv, { x: "ts", y: d => d.speed <= foilKph ? d.speed : null, fill: offColors.fill, stroke: "none" }),
     Plot.areaY(runCsv, { x: "ts", y: d => d.speed > foilKph  ? d.speed : null, fill: "#030", stroke: "none" }),
     Plot.lineY(onFoil,  { x: "ts", y: "speed", stroke: "#050" }),
     Plot.lineY(offFoil, { x: "ts", y: "speed", stroke: offColors.stroke }),
-    Plot.axisY({ anchor: "left", label: "Speed (km/h)" }),
+    Plot.axisY({ anchor: "left", label: `Speed (${fmt.speedLabel})` }),
       Plot.axisY(y2.ticks(), {
         anchor: "right",
         label: "Heart Rate (bpm)",
@@ -1054,7 +1055,7 @@ const extras = [
   ["Resting heart rate that day", runMeta.resting_hr, v => fmt.hr(v)],
   ["Heart rate recovery", runMeta.hr_recovery, v => `${Math.round(v)} bpm in 1 min`],
   ["Active energy", runMeta.active_kcal, v => `${Math.round(v)} kcal`],
-  ["Water temperature", runMeta.water_temp_c, v => `${v.toFixed(1)} °C`],
+  ["Water temperature", runMeta.water_temp_c, fmt.temperature],
   ["Effort", runMeta.effort, v => `${Math.round(v)} / 10`],
 ].filter(([, v]) => v != null && !Number.isNaN(v));
 ```

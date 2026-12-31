@@ -135,9 +135,9 @@ function windCard({site, name, rows, live, run}) {
   if (!last) return htl.html`<div class="card"><h2>${name} wind</h2><div class="nav-muted">No recent readings</div></div>`;
   const body = htl.html`
     <h2>${name} wind <span class="nav-age">${live ? htl.html`<span class="live-dot"></span>live · ` : ""}${fmt.relativeTime(last.ts)}${href ? htl.html` <span class="nav-card-arrow">→</span>` : ""}</span></h2>
-    <div class="nav-lead">${last.wavg.toFixed(0)} <span class="unit">kn</span>${last.wgust == null ? "" : ` gusting ${last.wgust.toFixed(0)}`}${last.wdir == null ? "" : ` · ${compassPoint(last.wdir)} ${Math.round(last.wdir)}°`} ${qualityBadge(site, last)}</div>
+    <div class="nav-lead">${fmt.windNum(last.wavg)} <span class="unit">${fmt.windLabel}</span>${last.wgust == null ? "" : ` gusting ${fmt.windNum(last.wgust)}`}${last.wdir == null ? "" : ` · ${compassPoint(last.wdir)} ${Math.round(last.wdir)}°`} ${qualityBadge(site, last)}</div>
     ${resize(width => Plot.plot({
-      width, height: 70, margin: 2, marginBottom: 16, x: {type: "time", ticks: 3, tickFormat: fmt.clock, label: null}, y: {axis: null, domain: [-2.5, Math.max(30, d3.max(rows, d => d.wgust))]},
+      width, height: 70, margin: 2, marginBottom: 16, x: {type: "time", ticks: 3, tickFormat: fmt.clock, label: null}, y: {axis: null, transform: fmt.windOf, domain: [-2.5, Math.max(30, d3.max(rows, d => d.wgust))].map(fmt.windOf)},
       marks: [
         qualityStrip(site, rows, {y1: -2.5, y2: -0.8}),
         Plot.areaY(rows, {x: "ts", y1: "wlull", y2: "wgust", fill: "var(--theme-foreground-focus)", fillOpacity: 0.15, curve: "basis"}),
@@ -145,7 +145,7 @@ function windCard({site, name, rows, live, run}) {
         Plot.ruleY([15], {stroke: "var(--theme-foreground-faint)", strokeDasharray: "2,3"})
       ]
     }))}
-    <div class="nav-muted wind-foot"><span>last 6 hours · dashed line 15 kn</span>${runHint(run)}</div>`;
+    <div class="nav-muted wind-foot"><span>last 6 hours · dashed line ${fmt.windWhole(15)}</span>${runHint(run)}</div>`;
   return href
     ? htl.html`<a class="card nav-card wind-card" href=${href}>${body}</a>`
     : htl.html`<div class="card wind-card">${body}</div>`;
@@ -157,7 +157,7 @@ function buoyCard(b, lastTs) {
   return htl.html`<a class="card nav-card buoy-card" href="buoy/pauwela.html">
     <div class="buoy-main">
       <h2>Pauwela buoy <span class="nav-age">${fmt.relativeTime(b.primaryTs)} <span class="nav-card-arrow">→</span></span></h2>
-      <div class="nav-lead">${b.primary.height.toFixed(1)}′ @ ${b.primary.period.toFixed(0)}s ${compassPoint(b.primary.direction)}${
+      <div class="nav-lead">${fmt.heightShort(b.primary.height)} @ ${b.primary.period.toFixed(0)}s ${compassPoint(b.primary.direction)}${
         b.primary.surflineKJ == null ? "" : htl.html` <span class="nav-age">${b.primary.surflineKJ.toFixed(0)} kJ</span>`}</div>
       <div class="buoy-spark">${resize((width, height) => renderSpectrumSparkline(b.spectrum, {width: Math.min(width, 220), height: Math.max(34, height)}))}</div>
     </div>
@@ -174,7 +174,7 @@ function tideCard(ex) {
     const rising = heightAt(e, new Date(+now + 6e5)) > h;
     const ok = spot.enough == null ? null : h >= spot.enough;
     return htl.html`<div class="nav-row"><span class="nav-row-name">${spot.name}</span>
-      <span class="nav-row-value">${h.toFixed(1)}′ ${rising ? "↑" : "↓"}</span>
+      <span class="nav-row-value">${fmt.heightShort(h)} ${rising ? "↑" : "↓"}</span>
       <span class=${ok ? "tide-ok" : "nav-muted"}>${ok == null ? "" : ok ? "✓" : "·"}</span></div>`;
   }) : [];
   return htl.html`<a class="card nav-card" href="tides.html"><h2>Tides <span class="nav-card-arrow">→</span></h2>
@@ -187,8 +187,8 @@ function riderCard({rider: slug, name, latest, years}) {
     <h2>${name} <span class="nav-card-arrow">→</span></h2>
     ${latest ? htl.html`
       <div class="nav-lead">${latest.start_beach}${latest.end_beach !== latest.start_beach ? ` → ${latest.end_beach}` : ""}</div>
-      <div class="nav-muted">Last run ${fmt.relativeTime(latest.ts)} · ${latest.distance_km.toFixed(1)} km</div>
-      <div class="nav-muted">${year.runs} runs · ${fmt.comma(Math.round(year.km))} km this year</div>`
+      <div class="nav-muted">Last run ${fmt.relativeTime(latest.ts)} · ${fmt.distanceKm(latest.distance_km, 1)}</div>
+      <div class="nav-muted">${year.runs} runs · ${fmt.distanceKm(year.km, 0)} this year</div>`
     : ""}
     <div class="rider-host">${slug}.downwind.pro</div>
   </a>`;
@@ -240,14 +240,14 @@ function pickCard(wind, forecasts, hub, alerts = []) {
   const like = runs.filter(d => d.region === RUN_REGION[best.site] && d.avg_wavg != null && d.avg_wdir != null
     && Math.abs(d.avg_wavg - w.peak.wavg) <= 3 && dAngle(d.avg_wdir, w.peak.wdir) <= 20);
   const routes = d3.rollups(like, v => v.length, route).sort((a, b) => b[1] - a[1]).slice(0, 2);
-  const hl = h => `${String(new Date(+h.ts - 36e6).getUTCHours()).padStart(2, "0")}:00`;
+  const hl = h => fmt.clock(new Date(Math.floor(+h.ts / 36e5) * 36e5));
   const other = opts.find(o => o !== best);
   return htl.html`<div class="card pick-card">
     <h2>Today's pick</h2>
     ${best.surf.length ? htl.html`<div class="pick-surf">⚠ ${best.surf[0].event} on its shores</div>` : ""}
-    <div class="nav-lead">${best.name} <span class="unit">${hl(w.ok[0])}–${hl(w.ok.at(-1))}, ~${Math.round(w.peak.wavg)} kn ${Math.round(w.peak.wdir)}°</span></div>
+    <div class="nav-lead">${best.name} <span class="unit">${hl(w.ok[0])}–${hl(w.ok.at(-1))}, ~${fmt.windWhole(w.peak.wavg)} ${Math.round(w.peak.wdir)}°</span></div>
     ${routes.length ? htl.html`<div class="nav-muted">In wind like that: ${routes.map(([r, n], i) => htl.html`${i ? " or " : ""}<b class="pick-route">${r}</b> (${n})`)} of ${like.length} runs</div>` : htl.html`<div class="nav-muted">No past runs in wind quite like that</div>`}
-    ${other ? htl.html`<div class="nav-muted">${other.name}: ${other.surf.length ? `${other.surf[0].event}` : other.score ? `${hl(other.w.ok[0])}–${hl(other.w.ok.at(-1))}, ~${Math.round(other.w.peak.wavg)} kn` : "not rideable"}</div>` : ""}
+    ${other ? htl.html`<div class="nav-muted">${other.name}: ${other.surf.length ? `${other.surf[0].event}` : other.score ? `${hl(other.w.ok[0])}–${hl(other.w.ok.at(-1))}, ~${fmt.windWhole(other.w.peak.wavg)}` : "not rideable"}</div>` : ""}
   </div>`;
 }
 ```
@@ -283,12 +283,12 @@ const runLink = d => `https://${d.riderSlug}.downwind.pro/run.html?id=${d.id}`;
       <span class="feed-when">${fmt.relativeTime(d.ts)}</span>
       <span class="feed-who">${d.riderName}</span>
       <span class="feed-route">${route(d)}</span>
-      <span class="feed-km">${d.distance_km.toFixed(1)} km</span>
-      <span class="feed-wind">${d.avg_wavg == null ? "" : `${d.avg_wavg.toFixed(0)}–${d.max_wgust.toFixed(0)} kn`}</span>
+      <span class="feed-km">${fmt.distanceKm(d.distance_km, 1)}</span>
+      <span class="feed-wind">${d.avg_wavg == null ? "" : `${fmt.windNum(d.avg_wavg)}–${fmt.windWhole(d.max_wgust)}`}</span>
     </a>`)}</div>
   </div>
   <div class="card">
-    <h2>Last 90 days <span class="nav-age">${recent90.length} runs · ${fmt.comma(Math.round(d3.sum(recent90, d => d.distance_km)))} km</span></h2>
+    <h2>Last 90 days <span class="nav-age">${recent90.length} runs · ${fmt.distanceKm(d3.sum(recent90, d => d.distance_km), 0)}</span></h2>
     ${resize(width => {
       const byDay = d3.rollup(recent90, v => ({km: d3.sum(v, d => d.distance_km), n: v.length, riders: new Set(v.map(d => d.riderName))}), d => +hst.timeDay(d.ts));
       const days = hst.timeDays(since90, hst.timeDay.offset(today, 1)).map(day => ({day, ...(byDay.get(+day) ?? {km: 0, n: 0, riders: new Set()})}));
@@ -306,7 +306,7 @@ const runLink = d => `https://${d.riderSlug}.downwind.pro/run.html?id=${d.id}`;
         }), Plot.cell(days.filter(d => d.n), {
           x: d => hst.timeWeek.count(hst.timeWeek(since90), d.day), y: d => hst.weekday(d.day),
           fill: d => d.km, inset: 0.5,
-          title: d => `${hst.timeFormat("%a %b %-d")(d.day)}\n${d.n ? `${d.n} runs · ${d.km.toFixed(1)} km · ${[...d.riders].join(", ")}` : "no runs"}`
+          title: d => `${hst.timeFormat("%a %b %-d")(d.day)}\n${d.n ? `${d.n} runs · ${fmt.distanceKm(d.km, 1)} · ${[...d.riders].join(", ")}` : "no runs"}`
         }), Plot.cell(days.filter(d => +d.day === +today), {
           x: d => hst.timeWeek.count(hst.timeWeek(since90), d.day), y: d => hst.weekday(d.day),
           fill: "none", stroke: "var(--theme-foreground)", inset: 0.5

@@ -1,4 +1,5 @@
 
+import * as fmt from './formatters.js';
 // NDBC station 51205 / Pauwela, Maui -- see db/swell/update.sql.
 export const PAUWELA_BUOY = { lat: 21.018, lon: -156.421 };
 
@@ -15,11 +16,11 @@ export function summarizeSwellPartition(values) {
 }
 
 export function formatPrimaryLine(d) {
-  return `${d.height.toFixed(1)}' @ ${d.period.toFixed(1)}s ${Math.round(d.direction)}°${d.surflineKJ == null ? '' : ` · ${d.surflineKJ.toFixed(0)} kJ`}`;
+  return `${fmt.heightShort(d.height)} @ ${d.period.toFixed(1)}s ${Math.round(d.direction)}°${d.surflineKJ == null ? '' : ` · ${d.surflineKJ.toFixed(0)} kJ`}`;
 }
 
 export function formatComponentLine(d) {
-  return `${d.height.toFixed(1)}' @ ${d.period.toFixed(1)}s ${Math.round(d.direction)}° (${d.energy.toFixed(2)} kJ/m²)`;
+  return `${fmt.heightShort(d.height)} @ ${d.period.toFixed(1)}s ${Math.round(d.direction)}° (${d.energy.toFixed(2)} kJ/m²)`;
 }
 
 // Flattens partitioned swell data down to one primary (rank 1) reading

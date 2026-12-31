@@ -106,7 +106,7 @@ export function renderSwellEnergy(partitions, swell, { height = 300, title = 'Sw
           stroke: 'var(--theme-background)',
           strokeWidth: 0.5,
           title: d =>
-            `${fmt.minuteStamp(d.ts)}\n${d.height.toFixed(1)}' @ ${d.period.toFixed(1)}s from ${formatDirection(d.direction)}\n${Math.round(d.kj)} kJ`,
+            `${fmt.minuteStamp(d.ts)}\n${fmt.heightShort(d.height)} @ ${d.period.toFixed(1)}s from ${formatDirection(d.direction)}\n${Math.round(d.kj)} kJ`,
         }),
         Plot.line(totals, { x: 'ts', y: 'kj', stroke: 'currentColor', strokeWidth: 1.5, curve: 'monotone-x' }),
         Plot.dot(totals, {
@@ -181,7 +181,7 @@ export function renderEnergyComparison(snapshots, { title = 'Swell Energy (kJ)',
           fillOpacity: 0.8,
           stroke: 'var(--theme-background)',
           strokeWidth: 0.5,
-          title: d => `${d.height.toFixed(1)}' @ ${d.period.toFixed(1)}s from ${formatDirection(d.direction)}\n${Math.round(d.kj)} kJ`,
+          title: d => `${fmt.heightShort(d.height)} @ ${d.period.toFixed(1)}s from ${formatDirection(d.direction)}\n${Math.round(d.kj)} kJ`,
         }),
         Plot.text(totals, {
           y: 'label',

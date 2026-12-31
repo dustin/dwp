@@ -36,8 +36,8 @@ function tipHTML(run) {
   const tags = [isReverse(run) ? 'reverse' : null, run.dry ? '★ dry' : null].filter(Boolean).join(' · ');
   return html`<div class="cal-tip-when">${when.format(run.ts)}</div>
     <div class="cal-tip-route">${run.start_beach} → ${run.end_beach}${tags ? html` <span class="cal-tip-tags">${tags}</span>` : ''}</div>
-    <div>${run.distance_km.toFixed(1)} km in ${fmt.seconds(run.duration_sec)}${run.has_track ? ` · ${(100 * run.pct_dist_on_foil).toFixed(0)}% on foil` : ''}</div>
-    ${run.has_track && run.max_speed_kmh != null ? html`<div>top ${fmt.speed(run.max_speed_kmh)}${run.max_speed_1k ? ` · best km ${fmt.paceNoUnit(run.max_speed_1k)}` : ''}</div>` : ''}
+    <div>${fmt.distanceKm(run.distance_km)} in ${fmt.seconds(run.duration_sec)}${run.has_track ? ` · ${(100 * run.pct_dist_on_foil).toFixed(0)}% on foil` : ''}</div>
+    ${run.has_track && run.max_speed_kmh != null ? html`<div>top ${fmt.speed(run.max_speed_kmh)}${run.max_speed_1k ? ` · best km ${fmt.kmTime(run.max_speed_1k)}` : ''}</div>` : ''}
     ${w.avg_avg ? html`<div>wind ${fmt.wind(w.avg_avg, w.gust_max, w.avg_dir)}</div>` : ''}
     <div class="cal-tip-gear">${run.foil || run.board || ""}</div>`;
 }
@@ -82,7 +82,7 @@ function month(m, byDay, color, r) {
   const root = d3.create('svg').attr('width', w).attr('height', h).attr('viewBox', `0 0 ${w} ${h}`);
   root.append('text').attr('x', 1).attr("y", 17).attr("class", "cal-title").text(d3.utcFormat('%b %Y')(first));
   root.append('text').attr('x', w - 1).attr('y', 17).attr('class', 'cal-sum').attr('text-anchor', 'end')
-    .text(runs.length ? `${runs.length} · ${Math.round(km)} km` : '');
+    .text(runs.length ? `${runs.length} · ${fmt.distanceKm(km, 0)}` : '');
   'SMTWTFS'.split('').forEach((c, i) =>
     root.append('text').attr('x', i * CELL + CELL / 2).attr('y', HEAD - 8).attr('class', 'cal-dow').text(c));
 

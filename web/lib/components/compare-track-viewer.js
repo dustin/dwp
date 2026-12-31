@@ -13,6 +13,7 @@
 import * as d3 from 'npm:d3';
 import { html, svg } from 'npm:htl';
 import * as fmt from './formatters.js';
+import { units } from './units.js';
 import { calloutMarker, buoyMarker, windRoseInset, fitToContents, lineFeature, emptyCollection, addCourseLayers } from './track-viewer.js';
 import { windSampler } from './wind-at.js';
 import {
@@ -215,7 +216,7 @@ export function compareTrackViewer(
         ${titles ?? metas.map(
           (m, i) =>
             html`<div class="track-route" style=${`color: ${colors[i]}`}>${m.start_beach} → ${m.end_beach}
-              <span class="track-sub">${fmt.shortStamp(m.ts)}–${fmt.clock(ends[i])} · ${m.distance_km.toFixed(1)} km</span></div>`
+              <span class="track-sub">${fmt.shortStamp(m.ts)}–${fmt.clock(ends[i])} · ${fmt.distanceKm(m.distance_km)}</span></div>`
         )}
       </div>
     </header>
@@ -281,8 +282,8 @@ export function compareTrackViewer(
       // on the time line below instead of on each rider's line.
       const w = sharedClockWind ? null : windNow[i]?.(d.ts);
       const windText = w && fmt.windShort(w.wavg, w.wgust, w.wdir);
-      return html`<span style=${`color: ${colors[i]}`}>${who}<b>${d.speed == null ? '–' : d.speed.toFixed(1)}</b> km/h
-        · <b>${d.hr ?? '–'}</b> bpm · <b>${(d.distance / 1000).toFixed(2)}</b> km${done}${
+      return html`<span style=${`color: ${colors[i]}`}>${who}<b>${d.speed == null ? '–' : fmt.speedNoUnit(d.speed)}</b> ${fmt.speedLabel}
+        · <b>${d.hr ?? '–'}</b> bpm · <b>${fmt.distanceOf(d.distance).toFixed(2)}</b> ${fmt.distanceLabel}${done}${
         windText ? html`<span class="track-readout-wind"> · ${w.approx ? '≈' : ''}${windText}</span>` : ''
       }${gapsOf(i, elapsed)}</span>`;
     });
@@ -305,7 +306,7 @@ export function compareTrackViewer(
     const points = tracks[i];
     return !approximate[i] && points.length && elapsed >= points[0].elapsed - 5000 ? points[selected[i]] : null;
   };
-  const fmtGap = m => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
+  const fmtGap = m => units.distanceRough(m);
   // Hovering a gap (or tapping it, which pins it) draws it on the map as
   // a dashed line between the two riders, following them as time moves.
   let hoverGap = null;

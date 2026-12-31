@@ -1,5 +1,6 @@
 import * as d3 from 'npm:d3';
 import * as hst from './hst.js';
+import { units } from './units.js';
 const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
 const rtUnits = [['year', 31536e6], ['month', 2628e6], ['day', 864e5], ['hour', 36e5], ['minute', 6e4], ['second', 1e3]];
 
@@ -10,24 +11,25 @@ export const relativeTime = d => {
   return rtf.format(Math.round(ms / size), unit);
 };
 
-// Always the 24-hour clock. (The browser's locale isn't a usable signal:
-// US English reports 12-hour whatever the person actually prefers.)
-const clockSpec = '%H:%M';
-const clockSecondsSpec = '%H:%M:%S';
+// The viewer's clock and date (units.js, dwp #255): 24-hour and ISO dates
+// unless they picked otherwise. (The browser's locale isn't a usable
+// signal: US English reports 12-hour whatever the person actually prefers.)
+const { clockSpec, clockSecondsSpec, dateSpec, dayMonthSpec } = units;
 
-export const date = hst.timeFormat('%Y-%m-%d');
+export const date = hst.timeFormat(dateSpec);
 export const time = hst.timeFormat(clockSecondsSpec);
-export const timestamp = hst.timeFormat(`%Y-%m-%d ${clockSecondsSpec}`);
+export const timestamp = hst.timeFormat(`${dateSpec} ${clockSecondsSpec}`);
 // To the minute: 14:30, 2026-10-02 14:30, 10/2 14:30.
 export const clock = hst.timeFormat(clockSpec);
-export const minuteStamp = hst.timeFormat(`%Y-%m-%d ${clockSpec}`);
-export const shortStamp = hst.timeFormat(`%-m/%-d ${clockSpec}`);
+export const minuteStamp = hst.timeFormat(`${dateSpec} ${clockSpec}`);
+export const shortStamp = hst.timeFormat(`${dayMonthSpec} ${clockSpec}`);
+// A day without the year: 10/2.
+export const dayMonth = hst.timeFormat(dayMonthSpec);
 export const comma = d3.format(',');
 
-// 24-hour time-axis ticks: the time of day, or the date at midnight (where
-// Plot's default would show "12 AM").
-const tickDay = hst.timeFormat('%-m/%-d');
-export const timeTick = d => (hst.timeDay(d) < d ? clock(d) : tickDay(d));
+// Time-axis ticks in the viewer's clock: the time of day, or the date at
+// midnight (where Plot's default would show "12 AM").
+export const timeTick = d => (hst.timeDay(d) < d ? clock(d) : dayMonth(d));
 
 export function timeDiff(start, end) {
   const diffMs = end - start;
@@ -77,23 +79,22 @@ export function mmYYYY(ts) {
   return d.toLocaleString('default', { month: 'short', year: 'numeric', timeZone: hst.TZ });
 }
 
-export function paceNoUnit(kph) {
+// How long a kilometer takes at this speed, as m:ss, whatever the units:
+// Best km stays a kilometer (dwp #255), and the label says so.
+export function kmTime(kph) {
   return minutes(60 / kph);
 }
 
-// How long a kilometer takes at this speed, as m:ss. Bare where the label
-// already says it is per km ("Best km"); pace() carries the /km.
-export function pace(kph) {
-  return paceNoUnit(kph) + '/km';
-}
+// How long one of the viewer's distance units takes at this speed, as m:ss.
+// Bare where the label already says the unit; pace() carries it ("/km").
+export const paceNoUnit = kph => units.paceNoUnit(kph);
+export const pace = kph => units.pace(kph);
 
-// A speed in km/h to one decimal, the same as the apps, the bot and the
-// live views.
-export const speedNoUnit = kph => kph.toFixed(1);
-
-export function speed(kph) {
-  return speedNoUnit(kph) + ' km/h';
-}
+// A speed to one decimal in the viewer's unit (km/h unless they picked
+// otherwise), the same as the apps and the live views.
+export const speedNoUnit = kph => units.speedNum(kph);
+export const speed = kph => units.speed(kph);
+export const speedLabel = units.labels.speed;
 
 export function hr(hr) {
   if (!hr) {
@@ -102,10 +103,43 @@ export function hr(hr) {
   return hr.toFixed(0) + ' bpm';
 }
 
-export function distanceM(m) {
-  if (m < 1000) return `${m.toFixed(0)} m`;
-  return `${(m / 1000).toFixed(2)} km`;
+// A distance in meters, in the viewer's unit: 850 m, 9.80 km.
+export const distanceM = m => units.distance(m);
+// A long distance from km: "1,234.5 km", in the viewer's unit.
+export const distanceKm = (km, places = 1) => units.distanceBig(km * 1000, places);
+export const distanceLabel = units.labels.distance;
+export const temperature = c => units.temperature(c);
+export const height = ft => units.height(ft);
+export const heightLabel = units.labels.height;
+// A height for tight spots: 2.1′ in feet, 0.6 m in meters.
+export const heightShort = ft => (units.labels.height === 'ft' ? `${ft.toFixed(1)}′` : units.height(ft));
+export const windValue = kn => units.windValue(kn);
+export const windNum = kn => units.windNum(kn);
+export const windLabel = units.labels.wind;
+
+// Plain converted numbers, and Plot scale options that convert a chart's
+// stored values (km/h, knots, ft) to the viewer's units:
+//   y: {...fmt.speedScale, grid: true}
+// Any domain given beside them is in the viewer's units.
+export const { speedOf, windOf, distanceOf, heightOf, tempOf } = units;
+export const speedScale = { transform: units.speedOf, label: units.labels.speed };
+export const windScale = { transform: units.windOf, label: units.labels.wind };
+export const heightScale = { transform: units.heightOf, label: units.labels.height };
+// A wind axis given in knots: its domain, and about `ticks` nice ticks
+// from 0, in the viewer's unit. Other options pass through.
+export function windY({ domain, ticks = 4, ...rest }) {
+  const [lo, hi] = domain.map(units.windOf);
+  return { ...rest, transform: units.windOf, domain: [lo, hi], ticks: d3.ticks(0, hi, ticks).filter(t => t <= hi) };
 }
+// Short distances stored in meters: feet when the viewer uses miles.
+const shortOf = units.prefs.distance === 'mi' ? m => m / 0.3048 : m => m;
+export const shortScale = { transform: shortOf, label: units.prefs.distance === 'mi' ? 'feet' : 'meters' };
+export { shortOf };
+// A whole-number speed or wind for prose: "over 11 km/h".
+export const speedWhole = kph => `${Math.round(units.speedOf(kph))} ${units.labels.speed}`;
+export const windWhole = kn => `${Math.round(units.windOf(kn))} ${units.labels.wind}`;
+// The viewer's distance unit in meters (1000 for km): splits use it.
+export const distanceUnitM = units.distanceUnitM;
 
 export function nullPoint0(x) {
   return x ? x.toFixed(0) : '?';
@@ -115,7 +149,7 @@ export function wind(a, g, d) {
   if (!a || !g) {
     return 'unknown';
   }
-  return a.toFixed(0) + 'g' + g.toFixed(0) + ' knots' + (d ? ' @' + d + '°' : '');
+  return `${units.windNum(a)}g${units.windNum(g)} ${units.labels.wind}` + (d ? ' @' + d + '°' : '');
 }
 
 // The same, short enough for a readout that already carries a few numbers:
@@ -126,5 +160,5 @@ export function windShort(a, g, d) {
     return null;
   }
   // Rounded, then wrapped: 359.7° reads 0°, not 360°.
-  return `${a.toFixed(0)}g${g.toFixed(0)} kn${d == null ? '' : ` ${Math.round(d) % 360}°`}`;
+  return units.wind(a, g, d);
 }

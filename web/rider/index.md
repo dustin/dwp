@@ -290,8 +290,8 @@ function achievementsCard() {
   </div>
   <div class="card">
     <h2>Distance</h2>
-    <span class="big">${fmt.comma(Math.round(totals.dist))} km</span>
-    <div class="muted only-foil">${fmt.comma(Math.round(totals.foil_dist))} km on foil (${(100 * totals.foil_dist / totals.dist).toFixed(0)}%)</div>
+    <span class="big">${fmt.distanceKm(totals.dist, 0)}</span>
+    <div class="muted only-foil">${fmt.distanceKm(totals.foil_dist, 0)} on foil (${(100 * totals.foil_dist / totals.dist).toFixed(0)}%)</div>
     ${regionBar("dist")}
   </div>
   <div class="card only-foil-downwind">
@@ -307,16 +307,16 @@ function achievementsCard() {
 
 <div class="grid grid-cols-4 records-grid" style="grid-auto-rows: auto;">
   ${recordCard("Max Speed", byId.get(totals.max_speed_id), `${fmt.speed(totals.max_speed)}`,
-    "max_speed", {key: "max_speed_kmh", fmt: d => d.max_speed_kmh.toFixed(1)})}
-  ${recordCard("Best km", byId.get(totals.max_speed_1k_id), fmt.paceNoUnit(totals.max_speed_1k),
-    "max_speed_1k", {key: "max_speed_1k", fmt: d => fmt.paceNoUnit(d.max_speed_1k)})}
+    "max_speed", {key: "max_speed_kmh", fmt: d => fmt.speedNoUnit(d.max_speed_kmh)})}
+  ${recordCard("Best km", byId.get(totals.max_speed_1k_id), fmt.kmTime(totals.max_speed_1k),
+    "max_speed_1k", {key: "max_speed_1k", fmt: d => fmt.kmTime(d.max_speed_1k)})}
   ${show.foil && totals.longest_seg_id
-    ? recordCard("Longest Foiling Segment", byId.get(totals.longest_seg_id), `${(totals.longest_seg / 1000).toFixed(1)} km`,
-        "longest_seg", {key: "longest_segment_distance", fmt: d => (d.longest_segment_distance / 1000).toFixed(1)})
-    : recordCard("Longest Run", byId.get(totals.longest_run_id), `${totals.longest_run.toFixed(1)} km`,
-        "longest_run", {key: "distance_km", fmt: d => d.distance_km.toFixed(1)})}
-  ${totals.max_dist_id ? recordCard("Furthest From Land", byId.get(totals.max_dist_id), `${(totals.max_dist / 1000).toFixed(1)} km`,
-    "max_dist", {key: "max_distance", fmt: d => (d.max_distance / 1000).toFixed(1)}) : ""}
+    ? recordCard("Longest Foiling Segment", byId.get(totals.longest_seg_id), `${fmt.distanceKm(totals.longest_seg / 1000, 1)}`,
+        "longest_seg", {key: "longest_segment_distance", fmt: d => fmt.distanceOf(d.longest_segment_distance).toFixed(1)})
+    : recordCard("Longest Run", byId.get(totals.longest_run_id), `${fmt.distanceKm(totals.longest_run, 1)}`,
+        "longest_run", {key: "distance_km", fmt: d => fmt.distanceOf(d.distance_km * 1000).toFixed(1)})}
+  ${totals.max_dist_id ? recordCard("Furthest From Land", byId.get(totals.max_dist_id), `${fmt.distanceKm(totals.max_dist / 1000, 1)}`,
+    "max_dist", {key: "max_distance", fmt: d => fmt.distanceOf(d.max_distance).toFixed(1)}) : ""}
   ${achievements.length ? achievementsCard() : ""}
 </div>
 
@@ -364,7 +364,7 @@ function tideRows(ex) {
       status = htl.html`<span class=${ok ? "tide-ok" : "nav-muted"}>${ok ? "✓" : "·"}${next ? ` ${ok ? "until" : "from"} ${fmt.clock(next.time)}` : ""}</span>`;
     }
     return htl.html`<div class="nav-row"><span class="nav-row-name">${spot.name}</span>
-      <span class="nav-row-value">${h.toFixed(1)}′ ${rising ? "↑" : "↓"}</span>${status}</div>`;
+      <span class="nav-row-value">${fmt.heightShort(h)} ${rising ? "↑" : "↓"}</span>${status}</div>`;
   });
 }
 ```
@@ -375,7 +375,7 @@ function tideRows(ex) {
   ${navCard(`/run.html?id=${latestRun.id}`, "Most Recent Run", htl.html`
     <div class="nav-lead"><span style=${`color: ${beachColorNamed(latestRun.start_beach)}`}>${latestRun.start_beach}</span>${
       latestRun.end_beach !== latestRun.start_beach ? htl.html` → <span style=${`color: ${beachColorNamed(latestRun.end_beach)}`}>${latestRun.end_beach}</span>` : ""}</div>
-    <div class="nav-muted">${fmt.relativeTime(latestRun.ts)} · ${latestRun.distance_km.toFixed(1)} km${show.foil ? ` · ${(latestRun.pct_dist_on_foil * 100).toFixed(0)}% on foil` : ""}</div>
+    <div class="nav-muted">${fmt.relativeTime(latestRun.ts)} · ${fmt.distanceKm(latestRun.distance_km, 1)}${show.foil ? ` · ${(latestRun.pct_dist_on_foil * 100).toFixed(0)}% on foil` : ""}</div>
     <div class="nav-muted" style=${`color: ${foilColor(latestRun.foil)}`}>${latestRun.foil || latestRun.board || ""}</div>`)}
   ${activityCounts.length < 2 ? "" : navCard("activities.html", "Activities", htl.html`
     <div class="nav-rows">${activityCounts.slice(0, 5).map(([a, n]) => htl.html`
@@ -387,14 +387,14 @@ function tideRows(ex) {
     <div class="nav-rows">${d3.rollups(runCsv.filter(d => d.ts >= hst.timeMonth.offset(latestRun.ts, -3)), v => d3.sum(v, d => d.distance_km), d => d.foil)
       .sort((a, b) => d3.descending(a[1], b[1])).slice(0, 4).map(([f, km]) => htl.html`
       <div class="nav-row"><span class="region-swatch" style=${`background:${foilColor(f)}`}></span>
-        <span class="nav-row-name">${f}</span><span class="nav-row-value">${fmt.comma(Math.round(km))} km</span></div>`)}</div>`)}
+        <span class="nav-row-name">${f}</span><span class="nav-row-value">${fmt.distanceKm(km, 0)}</span></div>`)}</div>`)}
   ${navCard(`boards.html${scopeQuery(scope)}`, "Boards", htl.html`
     <div class="nav-lead">${boardColor.domain().length} boards</div>
     <div class="nav-muted">Most used, last 3 months</div>
     <div class="nav-rows">${d3.rollups(runCsv.filter(d => d.board && d.ts >= hst.timeMonth.offset(latestRun.ts, -3)), v => d3.sum(v, d => d.distance_km), d => d.board)
       .sort((a, b) => d3.descending(a[1], b[1])).slice(0, 4).map(([b, km]) => htl.html`
       <div class="nav-row"><span class="region-swatch" style=${`background:${boardColor(b)}`}></span>
-        <span class="nav-row-name">${b}</span><span class="nav-row-value">${fmt.comma(Math.round(km))} km</span></div>`)}</div>`)}
+        <span class="nav-row-name">${b}</span><span class="nav-row-value">${fmt.distanceKm(km, 0)}</span></div>`)}</div>`)}
   ${courseList.length === 0 ? "" : navCard(`courses.html${scopeQuery(scope)}`, "Courses", htl.html`
     <div class="nav-lead">${courseList.length === 1 ? "1 course" : `${courseList.length} courses`}</div>
     <div class="nav-muted">Best and median start to finish</div>
@@ -403,7 +403,7 @@ function tideRows(ex) {
   ${buoyNow?.primary ? htl.html`<a class="card nav-card buoy-card" href="buoy.html">
     <div class="buoy-main">
       <div class="nav-card-title"><h2>Pauwela Buoy <span class="nav-age">${fmt.relativeTime(buoyNow.primaryTs)}</span></h2></div>
-      <div class="nav-lead">${buoyNow.primary.height.toFixed(1)}′ @ ${buoyNow.primary.period.toFixed(0)}s ${compassPoint(buoyNow.primary.direction)}${
+      <div class="nav-lead">${fmt.heightShort(buoyNow.primary.height)} @ ${buoyNow.primary.period.toFixed(0)}s ${compassPoint(buoyNow.primary.direction)}${
         buoyNow.primary.surflineKJ == null ? "" : htl.html` <span class="nav-age">${buoyNow.primary.surflineKJ.toFixed(0)} kJ</span>`}</div>
       <div class="buoy-spark">${resize((width, height) => renderSpectrumSparkline(buoyNow.spectrum, {width: Math.min(width, 200), height: Math.max(34, height)}))}</div>
     </div>
@@ -609,40 +609,40 @@ ${Plot.legend({color: regionColorSpec})}
 
 <div class="grid grid-cols-2" style="grid-auto-rows: 504px;">
   <div class="card">${
-    lazyResize(tl.tlRegion(runCsv, "Total Distance Traveled per Session", {y: {label: "km"}},
+    lazyResize(tl.tlRegion(runCsv, "Total Distance Traveled per Session", {y: {label: fmt.distanceLabel, transform: km => fmt.distanceOf(km * 1000)}},
                  "ts", "distance_km" ,
                  regionColorSpec,
                  {title: d => ([fmt.date(d.ts) + ":", "from", d.start_beach, "to",
-                                d.end_beach, "went", d.distance_km.toFixed(2), "km"
+                                d.end_beach, "went", fmt.distanceKm(d.distance_km, 2)
                                 ].join(' '))})) }
   </div>
   <div class="card">${
-    lazyResize(tl.tlRegion(runCsv, "Maximum Distance from Land", {y: { label: "km", tickFormat: d => (d/1000).toFixed(0) } },
+    lazyResize(tl.tlRegion(runCsv, "Maximum Distance from Land", {y: { label: fmt.distanceLabel, transform: fmt.distanceOf, tickFormat: d => d.toFixed(0) } },
                  "ts", "max_distance",
                  regionColorSpec,
                  {title: d => ([fmt.date(d.ts) + ":", "from", d.start_beach, "to",
-                                d.end_beach, "hit", (d.max_distance / 1000).toFixed(2), "km"].join(' '))
+                                d.end_beach, "hit", fmt.distanceKm(d.max_distance / 1000, 2)].join(' '))
                  })
     )
   }</div>
   <div class="card only-foil">${
     lazyResize(tl.tlRegion(runCsv, "Longest Segment on Foil",
-      {y: { label: "km", tickFormat: d => (d/1000).toFixed(0) } },
+      {y: { label: fmt.distanceLabel, transform: fmt.distanceOf, tickFormat: d => d.toFixed(0) } },
       "longest_segment_start", "longest_segment_distance", regionColorSpec,
                  {title: d => ([fmt.date(d.longest_segment_start) + ":", "from", d.start_beach, "to",
-                     d.end_beach, "went", (d.longest_segment_distance / 1000).toFixed(2), "km in",
+                     d.end_beach, "went", fmt.distanceKm(d.longest_segment_distance / 1000, 2), "in",
                      fmt.timeDiff(d.longest_segment_start, d.longest_segment_end)
                      ].join(' '))
       }
     ))
     }</div>
     <div class="card only-foil-downwind">${
-      lazyResize(tl.tlRegion(runCsv, "Distance to First Paddle Up", {y: { label: "meters" , domain: [0, 2000] }, clip: true },
+      lazyResize(tl.tlRegion(runCsv, "Distance to First Paddle Up", {y: { ...fmt.shortScale, domain: [0, fmt.shortOf(2000)] }, clip: true },
         "ts", "distance_to_first_paddle_up",
         regionColorSpec,
                  {title: d => ([fmt.date(d.ts) + ":", "from", d.start_beach, "to",
                        d.end_beach, "paddled up within",
-                       (d.distance_to_first_paddle_up || 0).toFixed(0), "meters", d.foil
+                       fmt.distanceM(d.distance_to_first_paddle_up || 0), d.foil
                       ].join(' '))
         }
       ))
@@ -796,7 +796,7 @@ const weekSpeed = Array.from(
 ```js
 lazyResize(width => Plot.plot({
   width,
-  x: {type: "utc"}, y: { label: "km/h" },
+  x: {type: "utc"}, y: fmt.speedScale,
   marks: [
     regress("week", "max_speed", weekSpeed),
     Plot.rect(weekSpeed,
@@ -998,7 +998,7 @@ const deletedBox = display(html`<div></div>`);
       <h2>Recently deleted</h2>
       <p class="muted" style="font-size: 0.85rem">Restore imports the run again from its file: its equipment and recorded pins come back, trims, top speed fixes, activity and pin changes don't.</p>
       ${rows.map(d => html`<div style="display: flex; justify-content: space-between; gap: 1rem; padding: 6px 0; border-bottom: solid 1px var(--theme-foreground-faintest)">
-        <span>${d.label} · ${(d.km ?? 0).toFixed(1)} km · ${fmt.seconds(d.sec)}</span>
+        <span>${d.label} · ${fmt.distanceKm(d.km ?? 0)} · ${fmt.seconds(d.sec)}</span>
         <button onclick=${() => {
           note[d.run] = html`<div class="muted" style="padding: 6px 0">${d.label}: coming back, once it's imported and published.</div>`;
           restoreRun(d.run, (_, why) => { note[d.run] = html`<div style="padding: 6px 0">${d.label}: not restored: ${why}</div>`; draw(); });

@@ -21,12 +21,12 @@ import { renderPartitionCompass } from './partitions.js';
 // A swell system (spectral partition), as one line with a direction swatch.
 // `kj` is its share of the reading's kJ (swellKJShares).
 export function swellLine(d, kj) {
-  return html`<span style="display:inline-block;width:0.8em;height:0.8em;border-radius:50%;background:${directionColor(d.direction)};margin-right:0.35em;vertical-align:-0.05em"></span>${d.height.toFixed(1)}' @ ${d.period.toFixed(1)}s from ${formatDirection(d.direction)} ${kj == null ? '' : html`<span style="color: var(--theme-foreground-muted)">(${Math.round(kj)} kJ)</span>`}`;
+  return html`<span style="display:inline-block;width:0.8em;height:0.8em;border-radius:50%;background:${directionColor(d.direction)};margin-right:0.35em;vertical-align:-0.05em"></span>${fmt.heightShort(d.height)} @ ${d.period.toFixed(1)}s from ${formatDirection(d.direction)} ${kj == null ? '' : html`<span style="color: var(--theme-foreground-muted)">(${Math.round(kj)} kJ)</span>`}`;
 }
 
 // NDBC's overall sea state reading (swell_partition rank 1).
 export function primaryLine(d) {
-  return `${d.height.toFixed(1)}' @ ${d.period.toFixed(1)}s from ${formatDirection(d.direction)}${d.surflineKJ == null ? '' : ` · ${d.surflineKJ.toFixed(0)} kJ`}`;
+  return `${fmt.heightShort(d.height)} @ ${d.period.toFixed(1)}s from ${formatDirection(d.direction)}${d.surflineKJ == null ? '' : ` · ${d.surflineKJ.toFixed(0)} kJ`}`;
 }
 
 // The compass takes NDBC's overall reading (rank 1) plus the spectral partitions.

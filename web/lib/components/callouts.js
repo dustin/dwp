@@ -32,7 +32,7 @@ export function findCallouts(runMeta, data, fastestSegments = [], {foiling = tru
         lat: maxDist.lat,
         lon: maxDist.lon,
         icon: '🗺️',
-        text: `Maximum distance from land of ${(maxDist.distance_to_land / 1000).toFixed(2)} km`,
+        text: `Maximum distance from land of ${fmt.distanceKm(maxDist.distance_to_land / 1000, 2)}`,
       });
     }
   }

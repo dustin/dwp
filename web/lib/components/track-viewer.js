@@ -263,7 +263,7 @@ export function trackViewer(
       <a class="track-back" href=${backHref} aria-label="Back to the run">‹</a>
       <div class="track-title">
         <div class="track-route">${meta.start_beach} → ${meta.end_beach}</div>
-        <div class="track-sub">${fmt.shortStamp(meta.ts)}–${fmt.clock(end)} · ${meta.distance_km.toFixed(1)} km · ${fmt.seconds(meta.duration_sec)}${
+        <div class="track-sub">${fmt.shortStamp(meta.ts)}–${fmt.clock(end)} · ${fmt.distanceKm(meta.distance_km)} · ${fmt.seconds(meta.duration_sec)}${
           meta.avg_wavg ? ` · ${fmt.wind(meta.avg_wavg, meta.avg_wgust, meta.avg_wdir)}` : ''
         }</div>
       </div>
@@ -328,9 +328,9 @@ export function trackViewer(
         ? [html`<span>${fmt.clock(meta.ts)}–${fmt.clock(end)}</span>`, html`<span>${meta.paddle_up_count ?? 0} paddle ups</span>`]
         : [
             html`<span><b>${fmt.clock(d.ts)}</b></span>`,
-            html`<span><b>${d.speed == null ? '–' : d.speed.toFixed(1)}</b> km/h</span>`,
+            html`<span><b>${d.speed == null ? '–' : fmt.speedNoUnit(d.speed)}</b> ${fmt.speedLabel}</span>`,
             html`<span><b>${d.hr ?? '–'}</b> bpm</span>`,
-            html`<span><b>${(d.distance / 1000).toFixed(2)}</b> km</span>`,
+            html`<span><b>${fmt.distanceOf(d.distance).toFixed(2)}</b> ${fmt.distanceLabel}</span>`,
             windText && html`<span class="track-readout-wind">${w.approx ? '≈' : ''}${windText}</span>`,
           ].filter(Boolean))
     );
@@ -368,7 +368,7 @@ export function trackViewer(
     const layers = [
       callouts.length && { key: 'callouts', title: 'Callouts', on: true,
         apply: on => root.classList.toggle('dwp-hide-annotations', !on) },
-      fastestSegment && { key: 'fastest', title: 'Fastest km', on: true,
+      fastestSegment && { key: 'fastest', title: 'Best km', on: true,
         apply: on => visible('fastest', (shown.fastest = on)) },
       windBox && { key: 'wind', title: 'Wind', on: window.innerWidth >= 640, apply: on => (windBox.hidden = !on) },
       buoy?.summary?.primary && { key: 'buoy', title: 'Buoy swell', on: true,

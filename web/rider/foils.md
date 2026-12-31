@@ -168,27 +168,27 @@ function foilBreakdown(items, order = d3.descending) {
   </div>
   <div class="card">
     <h2>Distance Traveled</h2>
-    <span class="big">${fmt.comma(totals.dist.toFixed(2))} km</span>
+    <span class="big">${fmt.distanceKm(totals.dist, 2)}</span>
     ${foilBreakdown(foils.map(f => ({
-      foil: f, value: foilStats.get(f).dist, text: fmt.comma(foilStats.get(f).dist.toFixed(2)) + " km"
+      foil: f, value: foilStats.get(f).dist, text: fmt.distanceKm(foilStats.get(f).dist, 2)
     })))}
   </div>
   <div class="card">
     <h2>Distance on Foil</h2>
-    <span class="big">${fmt.comma(totals.foil_dist.toFixed(2))} km</span>
+    <span class="big">${fmt.distanceKm(totals.foil_dist, 2)}</span>
     ${foilBreakdown(foils.map(f => ({
-      foil: f, value: foilStats.get(f).foil_dist, text: fmt.comma(foilStats.get(f).foil_dist.toFixed(2)) + " km"
+      foil: f, value: foilStats.get(f).foil_dist, text: fmt.distanceKm(foilStats.get(f).foil_dist, 2)
     })))}
   </div>
   <div class="card">
     <h2>Longest Continuous Foiling Segment</h2>
     <span class="big">${totals.longest_seg_id ? htl.html`<a href="/run.html?id=${totals.longest_seg_id}">
-        ${(totals.longest_seg / 1000).toFixed(2)} km</a>` : "?"}</span>
+        ${fmt.distanceKm(totals.longest_seg / 1000, 2)}</a>` : "?"}</span>
     ${foilBreakdown(foils.map(f => {
       const best = foilStats.get(f).longest_seg;
       return best ? {
         foil: f, value: best.longest_segment_distance,
-        text: (best.longest_segment_distance / 1000).toFixed(2) + " km",
+        text: fmt.distanceKm(best.longest_segment_distance / 1000, 2),
         href: `/run.html?id=${best.id}`
       } : { foil: f, value: null };
     }))}
@@ -196,12 +196,12 @@ function foilBreakdown(items, order = d3.descending) {
   <div class="card">
     <h2>Furthest From Land</h2>
     <span class="big">${totals.max_dist_id ? htl.html`<a href="/run.html?id=${totals.max_dist_id}">
-        ${(totals.max_dist / 1000).toFixed(2)} km</a>` : "?"}</span>
+        ${fmt.distanceKm(totals.max_dist / 1000, 2)}</a>` : "?"}</span>
     ${foilBreakdown(foils.map(f => {
       const best = foilStats.get(f).max_dist;
       return best ? {
         foil: f, value: best.max_distance,
-        text: (best.max_distance / 1000).toFixed(2) + " km",
+        text: fmt.distanceKm(best.max_distance / 1000, 2),
         href: `/run.html?id=${best.id}`
       } : { foil: f, value: null };
     }))}
@@ -243,12 +243,12 @@ function foilBreakdown(items, order = d3.descending) {
   <div class="card">
     <h2>Best km</h2>
     <span class="big">${htl.html`<a href="/run.html?id=${totals.max_speed_1k_id}">
-        ${fmt.paceNoUnit(totals.max_speed_1k)}</a>`}</span>
+        ${fmt.kmTime(totals.max_speed_1k)}</a>`}</span>
     ${foilBreakdown(foils.map(f => {
       const best = foilStats.get(f).max_speed_1k;
       return best ? {
         foil: f, value: best.max_speed_1k,
-        text: fmt.paceNoUnit(best.max_speed_1k),
+        text: fmt.kmTime(best.max_speed_1k),
         href: `/run.html?id=${best.id}`
       } : { foil: f, value: null };
     }))}
@@ -380,9 +380,9 @@ Inputs.table(
       dist: d => d.toFixed(2),
       avg_speed: d => d ? `${fmt.speed(d)}` : "?",
       max_speed: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.speed(d.v)}</a>` : "?",
-      max_speed_1k: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.paceNoUnit(d.v)}</a>` : "?",
-      longest_seg: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${(d.v / 1000).toFixed(2)} km</a>` : "?",
-      max_dist: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${(d.v / 1000).toFixed(2)} km</a>` : "?",
+      max_speed_1k: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.kmTime(d.v)}</a>` : "?",
+      longest_seg: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.distanceKm(d.v / 1000, 2)}</a>` : "?",
+      max_dist: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.distanceKm(d.v / 1000, 2)}</a>` : "?",
       pct_dist_on_foil: d => d ? `${(d * 100).toFixed(0)}%` : "?",
       avg_hr: d => d != null ? fmt.hr(d) : "?",
       min_hr: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.hr(d.v)}</a>` : "?",

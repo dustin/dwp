@@ -45,7 +45,8 @@ export function runsCard(runs) {
   const head = html`<h2>Runs today <span class="muted" style="font-weight: normal">from the watch and phone apps</span></h2>`;
   if (runs == null) return html`<div class="card">${head}<div class="muted">Couldn't load today's runs</div></div>`;
   if (!runs.length) return html`<div class="card">${head}<div class="muted">Nobody's said yet</div></div>`;
-  const hh = h => `${String(h).padStart(2, '0')}:00`;
+  // Hour h of a Hawaii day, on the viewer's clock.
+  const hh = h => fmt.clock(new Date(Date.UTC(2026, 0, 1, h + 10)));
   const none = html`<span class="muted">–</span>`;
   const going = t => t.going.map(g => g.n > 1 ? `${g.at} ×${g.n}` : g.at).join(', ');
   const rated = t => html`${t.rated.avg.toFixed(1)}/10 <span class="muted">(${t.rated.n})</span>`;
@@ -90,21 +91,21 @@ export function stationCard({site, name, where, rows, live}, yMax, xDomain, {res
   const arrowColor = stale ? 'var(--theme-foreground-faint)' : (cls ? CLASSES[cls].color : 'var(--theme-foreground-focus)');
   return html`<div class="card">
     <h2>${name} <span class="muted" style="font-weight: normal">${where} · ${live && !stale ? 'live · ' : ''}${fmt.relativeTime(last.ts)}</span></h2>
-    <div class="lead" style=${stale ? 'color: var(--theme-foreground-muted)' : ''}>${last.wdir == null ? '' : windArrow(last.wdir, arrowColor)}${last.wavg.toFixed(0)} <span class="unit">kn</span>${last.wgust == null ? '' : ` g${last.wgust.toFixed(0)}`}${last.wdir == null ? '' : html` <span class="unit">${compassPoint(last.wdir)} ${Math.round(last.wdir)}°</span>`} ${stale ? '' : qualityBadge(site, last)}</div>
+    <div class="lead" style=${stale ? 'color: var(--theme-foreground-muted)' : ''}>${last.wdir == null ? '' : windArrow(last.wdir, arrowColor)}${fmt.windNum(last.wavg)} <span class="unit">${fmt.windLabel}</span>${last.wgust == null ? '' : ` g${fmt.windNum(last.wgust)}`}${last.wdir == null ? '' : html` <span class="unit">${compassPoint(last.wdir)} ${Math.round(last.wdir)}°</span>`} ${stale ? '' : qualityBadge(site, last)}</div>
     ${stale ? html`<div style="color: #b45309; font-weight: 600; font-size: 0.9em">Newest reading ${fmt.relativeTime(last.ts)} (${fmt.clock(last.ts)})</div>` : ''}
     ${resize(width => Plot.plot({
       width, height: 110, marginLeft: 28, marginBottom: 20,
       x: {type: 'time', domain: xDomain, ticks: 6, tickFormat: fmt.clock, label: null},
-      y: {domain: [-2.5, yMax], ticks: [0, 10, 20, 30].filter(t => t <= yMax), label: null, grid: true},
+      y: fmt.windY({domain: [-2.5, yMax], ticks: 3, label: null, grid: true}),
       marks: [
         qualityStrip(site, rows, {y1: -2.5, y2: -0.8}),
         Plot.areaY(rows, {x: 'ts', y1: d => d.wlull ?? d.wavg, y2: 'wgust', fill: 'var(--theme-foreground-focus)', fillOpacity: 0.15, curve: 'basis'}),
         Plot.lineY(rows, {x: 'ts', y: 'wavg', stroke: 'var(--theme-foreground-focus)', curve: 'basis'}),
         Plot.ruleY([15], {stroke: 'var(--theme-foreground-faint)', strokeDasharray: '2,3'}),
-        Plot.tip(rows, Plot.pointerX({x: 'ts', y: 'wavg', title: d => `${fmt.clock(d.ts)}  ${d.wavg.toFixed(0)}${d.wgust == null ? '' : `g${d.wgust.toFixed(0)}`} kn ${d.wdir == null ? '' : `${Math.round(d.wdir)}°`}`})),
+        Plot.tip(rows, Plot.pointerX({x: 'ts', y: 'wavg', title: d => `${fmt.clock(d.ts)}  ${fmt.windNum(d.wavg)}${d.wgust == null ? '' : `g${fmt.windNum(d.wgust)}`} ${fmt.windLabel} ${d.wdir == null ? '' : `${Math.round(d.wdir)}°`}`})),
       ],
     }))}
-    <div class="muted" style="font-size: 0.85em">last ${hours} hours · dashed line 15 kn</div>
+    <div class="muted" style="font-size: 0.85em">last ${hours} hours · dashed line ${fmt.windWhole(15)}</div>
   </div>`;
 }
 
@@ -147,18 +148,18 @@ const runLink = d => `https://${d.riderSlug}.downwind.pro/run.html?id=${d.id}`;
 export function similarRunsCard(similar, now, {station, region, shown = 10, note, buoy = false}) {
   const rows = similar.slice(0, shown);
   return html`<div class="card">
-    <div class="muted" style="margin-bottom: 0.5rem">${note ?? (now ? `${region} runs that averaged ${Math.max(0, now.wavg - 3).toFixed(0)}–${(now.wavg + 3).toFixed(0)} kn within 20° of ${Math.round(now.wdir)}° at the ${station} station: ${similar.length} of them, closest ${rows.length} shown.` : `No current ${station} reading.`)}</div>
+    <div class="muted" style="margin-bottom: 0.5rem">${note ?? (now ? `${region} runs that averaged ${fmt.windNum(Math.max(0, now.wavg - 3))}–${fmt.windWhole(now.wavg + 3)} within 20° of ${Math.round(now.wdir)}° at the ${station} station: ${similar.length} of them, closest ${rows.length} shown.` : `No current ${station} reading.`)}</div>
     <div class="similar-wrap"><table class="similar">
-      <thead><tr><th>Date</th><th>Rider</th><th>Route</th><th class="num">km</th><th class="num">on foil</th><th class="num">top km/h</th><th class="num">wind</th>${buoy ? html`<th class="num">buoy</th>` : ''}</tr></thead>
+      <thead><tr><th>Date</th><th>Rider</th><th>Route</th><th class="num">${fmt.distanceLabel}</th><th class="num">on foil</th><th class="num">top ${fmt.speedLabel}</th><th class="num">wind</th>${buoy ? html`<th class="num">buoy</th>` : ''}</tr></thead>
       <tbody>${rows.map(d => html`<tr>
         <td><a href=${runLink(d)}>${fmt.date(d.ts)} ${fmt.clock(d.ts)}</a></td>
         <td>${d.riderName}</td>
         <td>${d.start_beach}${d.end_beach !== d.start_beach ? ` → ${d.end_beach}` : ''}</td>
-        <td class="num">${d.distance_km.toFixed(1)}</td>
+        <td class="num">${fmt.distanceOf(d.distance_km * 1000).toFixed(1)}</td>
         <td class="num">${d.distance_on_foil == null ? '' : `${Math.round(100 * d.distance_on_foil / (d.distance_km * 1000))}%`}</td>
-        <td class="num">${d.max_speed_kmh == null ? '' : d.max_speed_kmh.toFixed(0)}</td>
-        <td class="num">${d.avg_wavg == null ? '' : `${d.avg_wavg.toFixed(0)}g${d.avg_wgust.toFixed(0)} ${Math.round(d.avg_wdir)}°`}</td>
-        ${buoy ? html`<td class="num">${d.buoy ? `${d.buoy.height.toFixed(1)}′ ${d.buoy.period.toFixed(0)}s ${Math.round(d.buoy.direction)}°` : ''}</td>` : ''}
+        <td class="num">${d.max_speed_kmh == null ? '' : fmt.speedOf(d.max_speed_kmh).toFixed(0)}</td>
+        <td class="num">${d.avg_wavg == null ? '' : fmt.windShort(d.avg_wavg, d.avg_wgust, d.avg_wdir)}</td>
+        ${buoy ? html`<td class="num">${d.buoy ? `${fmt.height(d.buoy.height)} ${d.buoy.period.toFixed(0)}s ${Math.round(d.buoy.direction)}°` : ''}</td>` : ''}
       </tr>`)}</tbody>
     </table></div>
   </div>`;

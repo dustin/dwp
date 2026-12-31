@@ -14,7 +14,7 @@ const HEADERS = {
   duration_on_foil: 'On Foil',
   max_speed_1k: 'Best km',
   course_sec: 'Course Time',
-  wind_data: 'Wind (kts)',
+  wind_data: `Wind (${fmt.windLabel})`,
   paddle_up_count: 'Paddle Ups',
   foil: 'Foil',
   activity_name: 'Activity'
@@ -49,7 +49,7 @@ export function runsTableOptions(beachColor, htl, { columns, linkHref }) {
         format[c] = d => htl.html`<span style="color: ${beachColor(d)}">${d}</span>`;
         break;
       case 'max_speed_1k':
-        format[c] = fmt.paceNoUnit;
+        format[c] = fmt.kmTime;
         break;
       // Blank for a run with no course time (dwp #146).
       case 'course_sec':
@@ -68,7 +68,7 @@ export function runsTableOptions(beachColor, htl, { columns, linkHref }) {
 // the breakpoint, so rotating a phone or resizing a window just works.
 
 const PAGE_SIZE = 25;
-const dayStamp = hst.timeFormat('%a %Y-%m-%d');
+const dayStamp = d => `${hst.timeFormat('%a')(d)} ${fmt.date(d)}`;
 
 const STYLE = `
 .runs-narrow { display: none; }
@@ -126,10 +126,10 @@ const STYLE = `
 // Stats shown on the card's third line, in order, when the column is asked
 // for. Distance and the route have their own spots on the card.
 const CARD_STATS = {
-  distance_on_foil: d => (d.distance_on_foil == null ? null : `${(d.distance_on_foil / 1000).toFixed(2)} km on foil`),
+  distance_on_foil: d => (d.distance_on_foil == null ? null : `${fmt.distanceKm(d.distance_on_foil / 1000, 2)} on foil`),
   duration_sec: d => fmt.seconds(d.duration_sec),
   duration_on_foil: d => (d.duration_on_foil == null ? null : `${fmt.seconds(d.duration_on_foil)} on foil`),
-  max_speed_1k: d => fmt.paceNoUnit(d.max_speed_1k),
+  max_speed_1k: d => fmt.kmTime(d.max_speed_1k),
   course_sec: d => (d.course_sec == null ? null : `course ${fmt.seconds(d.course_sec)}`),
   wind_data: d => (d.wind_data?.avg_avg && d.wind_data?.gust_max ? fmt.wind(d.wind_data.avg_avg, d.wind_data.gust_max, d.wind_data.avg_dir) : null),
   paddle_up_count: d => (d.paddle_up_count == null ? null : `${d.paddle_up_count} paddle up${d.paddle_up_count == 1 ? '' : 's'}`),
@@ -152,7 +152,7 @@ function runCard(d, beachColor, htl, { columns, linkHref }) {
   const body = htl.html`
     <div class="run-card-top">
       <span class="run-card-when">${dayStamp(d.date)} ${fmt.clock(d.date)}</span>
-      <span class="run-card-dist">${d.distance_km.toFixed(2)} km</span>
+      <span class="run-card-dist">${fmt.distanceKm(d.distance_km, 2)}</span>
     </div>
     <div class="run-card-route"><span style=${`color: ${beachColor(d.start_beach)}`}>${route[0]}</span>${
       route[1] ? htl.html` → ${route[1]}` : ''}</div>

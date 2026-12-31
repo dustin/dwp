@@ -10,6 +10,7 @@ import {spanSpeed} from "./speeds.js";
 import * as hst from "./hst.js";
 import {categories, computeAchievements} from "./achievements.js";
 import {DEFAULT_ACTIVITY} from "./scope.js";
+import * as fmt from "./formatters.js";
 
 export const route = d => d.end_beach && d.end_beach !== d.start_beach ? `${d.start_beach} → ${d.end_beach}` : d.start_beach;
 
@@ -97,7 +98,7 @@ export function versusJson(s, now = new Date()) {
         return {key: c.key, label: c.label, lower: lowerIsBetter(c), ...(r ? ref(r.run, r.value, c.fmt(r.value)) : {value: null})};
       }),
       {key: "longest_run", label: "Longest run", lower: false,
-       ...(s.longestRun ? ref(s.longestRun, s.longestRun.distance_km, `${s.longestRun.distance_km.toFixed(1)} km`) : {value: null})}
+       ...(s.longestRun ? ref(s.longestRun, s.longestRun.distance_km, fmt.distanceKm(s.longestRun.distance_km)) : {value: null})}
     ]
   };
 }

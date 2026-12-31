@@ -2,7 +2,7 @@ import * as fmt from './formatters.js';
 import * as d3 from 'npm:d3';
 
 // Same idea as the runs table: desktop keeps the full splits table and phones
-// get one compact row per km instead. Both are rendered and CSS picks one at
+// get one compact row per split (a km, or the viewer's mile) instead. Both are rendered and CSS picks one at
 // the breakpoint.
 
 const STYLE = `
@@ -44,7 +44,7 @@ function splitRow(d, x, htl) {
   const hr = hrText(d);
   return htl.html`<div class="split-row">
     <div class="split-top">
-      <span class="split-km">${d.split} km</span>
+      <span class="split-km">${d.split} ${fmt.distanceLabel}</span>
       <span class="split-pace">${orBlank(fmt.pace)(d.avg_speed)}</span>
       <span class="split-avg">${orBlank(fmt.speed)(d.avg_speed)}</span>
     </div>
@@ -82,8 +82,8 @@ export function splitsTableOptions() {
       avg_hr: 'Avg HR'
     },
     format: {
-      split: d => `${d} km`,
-      avg_pace: orBlank(v => `${fmt.minutes(v)}/km`),
+      split: d => `${d} ${fmt.distanceLabel}`,
+      avg_pace: orBlank(v => `${fmt.minutes(v)}/${fmt.distanceLabel}`),
       min_speed: orBlank(fmt.speed),
       avg_speed: orBlank(fmt.speed),
       max_speed: orBlank(fmt.speed),

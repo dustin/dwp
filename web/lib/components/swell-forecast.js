@@ -85,8 +85,8 @@ export function swellForecastCard(fc, {resize}) {
     <h2>North shore swell forecast <span class="muted" style="font-weight: normal">next ${Math.round((hours.at(-1).t - hours[0].t) / 86400e3)} days</span></h2>
     ${resize(width => Plot.plot({
       width, height: 220, marginLeft: 36, marginRight: 12, marginBottom: 24,
-      x: {type: "time", ticks: hst.timeDay, tickFormat: hst.timeFormat("%a %m-%d"), label: null},
-      y: {label: "ft", grid: true, domain: [0, Math.max(big + 3, Math.ceil(peak.hs / 3) * 3 + 1)]},
+      x: {type: "time", ticks: hst.timeDay, tickFormat: d => `${hst.timeFormat("%a")(d)} ${fmt.dayMonth(d)}`, label: null},
+      y: {...fmt.heightScale, grid: true, domain: [0, fmt.heightOf(Math.max(big + 3, Math.ceil(peak.hs / 3) * 3 + 1))]},
       marks: [
         Plot.ruleY([big], {stroke: "#e8743b", strokeDasharray: "5 4"}),
         Plot.text([big], {x: hours.at(-1).t, y: d => d, text: () => "big", dy: -7, textAnchor: "end", fill: "#e8743b"}),
@@ -95,17 +95,17 @@ export function swellForecastCard(fc, {resize}) {
         Plot.lineY(hours, {x: "t", y: "hs", stroke: "var(--theme-foreground-focus)", strokeWidth: 2.5, curve: "basis"}),
         Plot.text(labels, {x: "t", y: "hs", text: h => `${Math.round(h.tp)}s`, dy: -9, fontSize: 10, fill: "var(--theme-foreground-muted)"}),
         Plot.dot([peak], {x: "t", y: "hs", r: 4, fill: "#e8743b"}),
-        Plot.tip(hours, Plot.pointerX({x: "t", y: "hs", title: h => `${fmt.minuteStamp(h.t)}  ${h.hs.toFixed(1)} ft @ ${Math.round(h.tp)} s from ${Math.round(h.dp)}° ${dirName(h.dp)}`
-          + (h.sh != null ? `\nswell ${h.sh.toFixed(1)} ft @ ${Math.round(h.sp)} s from ${Math.round(h.sd)}°` : "")
-          + (h.wh != null ? `\nwind sea ${h.wh.toFixed(1)} ft` : "")})),
+        Plot.tip(hours, Plot.pointerX({x: "t", y: "hs", title: h => `${fmt.minuteStamp(h.t)}  ${fmt.height(h.hs)} @ ${Math.round(h.tp)} s from ${Math.round(h.dp)}° ${dirName(h.dp)}`
+          + (h.sh != null ? `\nswell ${fmt.height(h.sh)} @ ${Math.round(h.sp)} s from ${Math.round(h.sd)}°` : "")
+          + (h.wh != null ? `\nwind sea ${fmt.height(h.wh)}` : "")})),
       ],
     }))}
     <table class="swell-days">
-      <tr><th></th>${days.map(d => html`<th>${hst.timeFormat("%a")(d.day)}<br>${hst.timeFormat("%m-%d")(d.day)}</th>`)}</tr>
-      <tr><th class="rowhead">Height</th>${days.map(d => html`<td class=${d.hs >= big ? "sbig" : ""}>${Math.round(d.hs)} ft</td>`)}</tr>
+      <tr><th></th>${days.map(d => html`<th>${hst.timeFormat("%a")(d.day)}<br>${fmt.dayMonth(d.day)}</th>`)}</tr>
+      <tr><th class="rowhead">Height</th>${days.map(d => html`<td class=${d.hs >= big ? "sbig" : ""}>${Math.round(fmt.heightOf(d.hs))} ${fmt.heightLabel}</td>`)}</tr>
       <tr><th class="rowhead">Period</th>${days.map(d => html`<td>${Math.round(d.tp)} s</td>`)}</tr>
       <tr><th class="rowhead">From</th>${days.map(d => html`<td><span class="arr" style="transform: rotate(${d.dp + 180}deg)">↑</span> ${Math.round(d.dp)}°</td>`)}</tr>
     </table>
-    <div class="muted" style="font-size: 0.85em; margin-top: 0.4rem">Open-water significant height off Pauwela from the PacIOOS Hawaiʻi wave model, fetched ${fmt.minuteStamp(fc.updated)}. Periods labeled every 12 hours. The table is each day's biggest hour between 06:00 and 18:00. Dashed line: ${big} ft, "big".</div>
+    <div class="muted" style="font-size: 0.85em; margin-top: 0.4rem">Open-water significant height off Pauwela from the PacIOOS Hawaiʻi wave model, fetched ${fmt.minuteStamp(fc.updated)}. Periods labeled every 12 hours. The table is each day's biggest hour between 06:00 and 18:00. Dashed line: ${Math.round(fmt.heightOf(big))} ${fmt.heightLabel}, "big".</div>
   </div>`;
 }

@@ -97,7 +97,7 @@ export function segmentTableOptions(htl) {
     hr_avg: known(fmt.hr),
     speed_avg: known(fmt.speed),
     speed_max: known(fmt.speed),
-    pace_avg: known(v => `${fmt.minutes(v)}/km`),
+    pace_avg: known(v => `${fmt.minutes(v * fmt.distanceUnitM / 1000)}/${fmt.distanceLabel}`),
     best_km: known(fmt.minutes)
   };
   return {

@@ -168,16 +168,16 @@ function buoyCard(readings, {snap = null, site = "pauwela", name = "Pauwela buoy
   const recent = readings.filter(d => d.ts >= +last.ts - 48 * 3600e3);
   return html`<div class="card">
     <h2><a href="buoy/${site}.html">${name}</a> <span class="muted" style="font-weight: normal">${fmt.relativeTime(last.ts)}</span></h2>
-    <div class="lead">${last.height.toFixed(1)}′ <span class="unit">@ ${last.period.toFixed(0)}s from ${Math.round(last.direction)}°</span></div>
+    <div class="lead">${fmt.heightShort(last.height)} <span class="unit">@ ${last.period.toFixed(0)}s from ${Math.round(last.direction)}°</span></div>
     <div class="buoy-body">
     <div class="buoy-chart">${resize(width => Plot.plot({
       width, height: BUOY_CHART_HEIGHT, marginLeft: 28, marginRight: 12, marginBottom: 20,
       x: {type: "time", ticks: Math.max(2, Math.min(6, Math.floor(width / 70))), tickFormat: fmt.timeTick, label: null},
-      y: {label: "ft", grid: true, domain: [0, Math.max(6, d3.max(recent, d => d.height))]},
+      y: {...fmt.heightScale, grid: true, domain: [0, fmt.heightOf(Math.max(6, d3.max(recent, d => d.height)))]},
       marks: [
         Plot.lineY(recent, {x: "ts", y: "height", stroke: "var(--theme-foreground-focus)", curve: "basis"}),
         Plot.dot(recent, {x: "ts", y: "height", r: d => d.period / 3, fill: d => directionColor(d.direction), fillOpacity: 0.7}),
-        Plot.tip(recent, Plot.pointerX({x: "ts", y: "height", title: d => `${fmt.minuteStamp(d.ts)}  ${d.height.toFixed(1)}′ @ ${d.period.toFixed(0)}s from ${Math.round(d.direction)}°`})),
+        Plot.tip(recent, Plot.pointerX({x: "ts", y: "height", title: d => `${fmt.minuteStamp(d.ts)}  ${fmt.heightShort(d.height)} @ ${d.period.toFixed(0)}s from ${Math.round(d.direction)}°`})),
       ],
     }))}</div>
     ${snap?.spectrum.length ? html`<div class="buoy-rose">${renderMiniRose(snap.spectrum, {size: BUOY_CHART_HEIGHT})}</div>` : ""}
@@ -260,7 +260,7 @@ const withBuoy = nsRuns.filter(d => runBuoy.get(d.id)?.primary).length;
 ```
 
 ${buoyNow
-  ? similarRunsCard(swellLike, top, {buoy: true, note: `Buoy like now: north shore runs whose mid-run Pauwela report was within ${BUOY_LIMITS.ft} ft, ${BUOY_LIMITS.s} s and ${BUOY_LIMITS.deg}° of ${buoyNow.height.toFixed(1)}′ @ ${buoyNow.period.toFixed(0)}s from ${Math.round(buoyNow.direction)}°: ${swellLike.length} of the ${withBuoy} runs with buoy data, closest ${Math.min(10, swellLike.length)} shown.`})
+  ? similarRunsCard(swellLike, top, {buoy: true, note: `Buoy like now: north shore runs whose mid-run Pauwela report was within ${fmt.height(BUOY_LIMITS.ft)}, ${BUOY_LIMITS.s} s and ${BUOY_LIMITS.deg}° of ${fmt.heightShort(buoyNow.height)} @ ${buoyNow.period.toFixed(0)}s from ${Math.round(buoyNow.direction)}°: ${swellLike.length} of the ${withBuoy} runs with buoy data, closest ${Math.min(10, swellLike.length)} shown.`})
   : html`<div class="card"><div class="muted">Buoy like now: the Pauwela buoy isn't reporting${buoyLast ? ` (no reports since ${fmt.minuteStamp(buoyLast.ts)}, ${fmt.relativeTime(buoyLast.ts)})` : ""}, so there's nothing to match. ${withBuoy} north shore runs have buoy data.</div></div>`}
 
 ${similarRunsCard(windLike, top, {station: "Hoʻokipa", region: "North shore", buoy: true})}

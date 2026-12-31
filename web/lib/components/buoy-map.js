@@ -6,6 +6,7 @@ import * as d3 from 'npm:d3';
 import { HAWAII_ISLANDS } from './hawaii-islands.js';
 import { renderMiniRose, compassPoint } from './spectrum.js';
 import { BUOY_DATA_START } from './data.js';
+import * as fmt from './formatters.js';
 
 // The buoys with a page (paths in hub.config.js), where they sit (NDBC's
 // station list) and how far back each one's spectra go. `place` is where
@@ -215,7 +216,7 @@ export function renderBuoyMap({
       .text(here ? `${b.name} (this buoy)` : b.name);
     const p = snap?.primary;
     if (p) t.append('tspan').attr('x', cx).attr('dy', '1.25em').attr('fill-opacity', 0.7)
-      .text(`${p.height.toFixed(1)}′ @ ${p.period.toFixed(0)}s ${compassPoint(p.direction)}`);
+      .text(`${fmt.heightShort(p.height)} @ ${p.period.toFixed(0)}s ${compassPoint(p.direction)}`);
     if (age != null) t.append('tspan').attr('x', cx).attr('dy', '1.25em')
       .attr('fill', stale ? STALE_COLOR : 'currentColor').attr('fill-opacity', stale ? 1 : 0.55)
       .attr('font-weight', stale ? 600 : null)

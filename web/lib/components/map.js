@@ -56,7 +56,7 @@ function pointTooltip(d, firstTs, wind) {
       'Synthesized: not recorded, a guess',
       'from a similar run fitted to the landing.',
       `Time: about ${fmt.time(d.ts)}`,
-      `Distance So Far: about ${(d.distance / 1000).toFixed(2)} km`,
+      `Distance So Far: about ${fmt.distanceKm(d.distance / 1000, 2)}`,
     ];
   if (d.approximate)
     return ['Approximate route: no GPS track', `for this run (${fmt.date(d.ts)}).`, `Odometer: ${fmt.distanceM(d.odometer)}`];
@@ -65,12 +65,12 @@ function pointTooltip(d, firstTs, wind) {
     `Date: ${fmt.date(d.ts)}`,
     `Time: ${fmt.time(d.ts)}`,
     `Time so far: ${fmt.timeDiff(firstTs, d.ts)}`,
-    `Distance So Far: ${(d.distance / 1000).toFixed(2)} km`,
+    `Distance So Far: ${fmt.distanceKm(d.distance / 1000, 2)}`,
     `Odometer: ${fmt.distanceM(d.odometer)}`,
     `On-foil Odometer: ${d.foil_odometer != null ? fmt.distanceM(d.foil_odometer) : 'unknown'}`,
     `Speed: ${d.speed ? fmt.speed(d.speed) : 'N/A'}`,
     `Heart Rate: ${d.hr ? d.hr : 'unknown'} bpm`,
-    `Nearest Land: ${d.distance_to_land ? (d.distance_to_land / 1000).toFixed(2) : 'unknown'} km`,
+    `Nearest Land: ${d.distance_to_land ? fmt.distanceKm(d.distance_to_land / 1000, 2) : 'unknown'}`,
     windText ? `Wind: ${wind.approx ? '≈' : ''}${windText}` : null,
   ].filter(Boolean);
 }
@@ -576,7 +576,7 @@ export function createWindRoseInset(
     speedAccessor = d => d.wavg ?? d.wgust,
     normalize = true,
     colors = { type: 'ordinal', scheme: d3.schemeTableau10 },
-    title = 'Wind Speed (knots)',
+    title = `Wind Speed (${fmt.windLabel})`,
     fontSize = 18,
   } = {}
 ) {
@@ -587,24 +587,26 @@ export function createWindRoseInset(
   const sectorSize = 360 / nDirections;
   const speedLabels = [];
   const binCenters = new Map();
+  // Bins stay in knots (the wind-quality breaks); labels read in the viewer's unit.
+  const binLabel = (lo, hi) => (hi == null ? `${fmt.windNum(lo)}+` : `${fmt.windNum(lo)}–${fmt.windNum(hi)}`);
   for (let i = 0; i < speedBreaks.length - 1; i++) {
     const lo = speedBreaks[i],
       hi = speedBreaks[i + 1];
-    const lab = `${lo}–${hi}`;
+    const lab = binLabel(lo, hi);
     speedLabels.push(lab);
     binCenters.set(lab, (lo + hi) / 2);
   }
   const last = speedBreaks.at(-1);
-  speedLabels.push(`${last}+`);
-  binCenters.set(`${last}+`, last);
+  speedLabels.push(binLabel(last));
+  binCenters.set(binLabel(last), last);
 
   const binSpeed = v => {
     if (v == null || Number.isNaN(v)) return null;
     for (let i = 0; i < speedBreaks.length - 1; i++) {
       if (v >= speedBreaks[i] && v < speedBreaks[i + 1])
-        return `${speedBreaks[i]}–${speedBreaks[i + 1]}`;
+        return binLabel(speedBreaks[i], speedBreaks[i + 1]);
     }
-    return `${speedBreaks.at(-1)}+`;
+    return binLabel(speedBreaks.at(-1));
   };
 
   // Tally sector/bin counts
@@ -827,7 +829,7 @@ export function createWindRoseInset(
       const dmin = colors.domain?.[0] ?? speedBreaks[0];
       const dmax = colors.domain?.[1] ?? last;
       const scale = d3.scaleLinear().domain([dmin, dmax]).range([0, width]);
-      const axis = d3.axisBottom(scale).ticks(4).tickSize(3);
+      const axis = d3.axisBottom(scale).ticks(4).tickSize(3).tickFormat(fmt.windNum);
 
       legend
         .append('g')
@@ -843,7 +845,7 @@ export function createWindRoseInset(
         .attr('font-size', fontSize)
         .attr('stroke', '#ccc')
         .attr('fill', 'white')
-        .text('Wind Speed (knots)');
+        .text(`Wind Speed (${fmt.windLabel})`);
     } else {
       const sw = 10,
         sh = 10,

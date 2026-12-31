@@ -45,10 +45,12 @@ function pace(speed) {
 // Each kilometer of the run: its average speed and pace, distance over the
 // time from where the last kilometer ended (the run's start, for the first)
 // to this one's last reading, and its slowest and fastest readings.
-export function computeSplits(data) {
+// One split per unitM meters: a kilometer, or the viewer's distance unit
+// (units.js) on the run and compare pages. avg_pace is minutes per split.
+export function computeSplits(data, unitM = 1000) {
   // Approximate routes (no GPS track) have no speeds or heart rates to split.
   if (data[0]?.approximate) return [];
-  const groups = d3.sort(d3.groups(data, d => Math.floor(d.distance / 1000)), ([s]) => s);
+  const groups = d3.sort(d3.groups(data, d => Math.floor(d.distance / unitM)), ([s]) => s);
   return groups.map(([s, d], i) => {
     const speeds = d.map(d => d.speed);
     const from = i > 0 ? groups[i - 1][1].at(-1) : d[0];
@@ -59,7 +61,7 @@ export function computeSplits(data) {
       min_speed: d3.min(speeds),
       avg_speed: avg,
       max_speed: d3.max(speeds),
-      avg_pace: avg ? pace(avg) : null,
+      avg_pace: avg ? pace(avg) * unitM / 1000 : null,
       max_hr: d3.max(d.map(d => d.hr)),
       min_hr: d3.min(d.map(d => d.hr)),
       avg_hr: d3.mean(d.map(d => d.hr)),
@@ -236,7 +238,7 @@ export function makeWindMarks(wind, wind2, idx, label, colors) {
         y: 'wavg',
         fontSize: 14,
         title: d =>
-          `${label} • ${fmt.time(d.ts)}\n${d.wavg.toFixed(1)} kn (avg), ${d.wgust.toFixed(1)} kn (gust) @ ${Math.round(d.wdir)}°`,
+          `${label} • ${fmt.time(d.ts)}\n${fmt.windValue(d.wavg)} (avg), ${fmt.windValue(d.wgust)} (gust) @ ${Math.round(d.wdir)}°`,
       })
     ),
   ];
@@ -289,7 +291,7 @@ export function makeSwellMarks(swell, swell2, idx, label, colors) {
         y: 'wave_height',
         fontSize: 14,
         title: d =>
-          `${label} • ${fmt.time(d.ts)}\n${d.wave_height.toFixed(1)} feet @ ${d.wave_period} secs - ${Math.round(d.wave_direction)}°`,
+          `${label} • ${fmt.time(d.ts)}\n${fmt.height(d.wave_height)} @ ${d.wave_period} secs - ${Math.round(d.wave_direction)}°`,
       })
     ),
   ];

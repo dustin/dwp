@@ -27,7 +27,8 @@ export default {
 
   // Some additional configuration options and their defaults:
   // theme: "default", // try "light", "dark", "slate", etc.
-  // header: "", // what to show in the header (HTML)
+  // Every viewer's own units (dwp #255): one quiet link on every page.
+  header: '<a href="units.html" style="margin-left: auto; font-weight: normal; font-size: 0.85rem; color: var(--theme-foreground-muted)">⚙ Units</a>',
   // One quiet link on every page, so "Sign in" can be found (dwp #97).
   footer: '<a href="signin.html" style="color: var(--theme-foreground-muted)">Sign in</a>',
   sidebar: false, // whether to show the sidebar

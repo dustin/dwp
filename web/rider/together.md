@@ -104,7 +104,7 @@ function scrubTo(t) {
   scrubWhen.textContent = fmt.time(new Date(t * 1000));
   scrubWho.replaceChildren(...riders.map((r, i) => {
     const at = scrubAt(scrubTracks[i], t);
-    const text = !at ? "not started" : `${at.d.speed == null ? "–" : at.d.speed.toFixed(1)} km/h · ${(at.d.distance / 1000).toFixed(2)} km${at.done ? " · finished" : ""}`;
+    const text = !at ? "not started" : `${at.d.speed == null ? "–" : fmt.speed(at.d.speed)} · ${fmt.distanceKm(at.d.distance / 1000, 2)}${at.done ? " · finished" : ""}`;
     return html`<span style="--c: ${r.color}"><b>${r.name}</b> ${text}</span>`;
   }));
   dots.draw();
@@ -167,18 +167,18 @@ function card(title, value, format, better = 1) {
     return html`<span class="v ${v === best ? "best" : ""}" style="--c: ${r.color}">${shown}</span>`;
   })}</div></div>`;
 }
-const km = v => `${(v / 1000).toFixed(2)} km`;
+const km = v => `${fmt.distanceKm(v / 1000, 2)}`;
 ```
 
 <div class="grid grid-cols-4">
   ${card("Total Time", m => m.duration_sec, fmt.seconds, -1)}
   ${card("Time on Foil", m => m.duration_on_foil, d => fmt.seconds(d))}
-  ${card("Distance Traveled", m => m.distance_km, d => `${d.toFixed(2)} km`, 0)}
+  ${card("Distance Traveled", m => m.distance_km, d => `${fmt.distanceKm(d, 2)}`, 0)}
   ${card("Distance on Foil", m => m.distance_on_foil, km)}
   ${card("Longest Foiling Segment", m => m.longest_segment_distance, km)}
   ${card("Furthest From Land", m => m.max_distance, km, 0)}
   ${card("Paddle Ups", m => m.paddle_up_count || 0, d => `${d}`, -1)}
-  ${card("Best km", m => m.max_speed_1k, fmt.paceNoUnit)}
+  ${card("Best km", m => m.max_speed_1k, fmt.kmTime)}
   ${card("Average Foiling Speed", m => foilingSpeed(m), fmt.speed)}
   ${card("Max Speed", m => m.max_speed_kmh, fmt.speed)}
   ${card("Min Foiling Heart Rate", m => m.min_foiling_hr, fmt.hr, 0)}
@@ -207,16 +207,16 @@ const behind = (() => {
 ```
 
 <div class="card">${resize(width => Plot.plot({
-  title: "Meters behind the leader (0: leading)",
+  title: `${fmt.shortScale.label === "feet" ? "Feet" : "Meters"} behind the leader (0: leading)`,
   width, height: 260,
-  x: {type: "time", label: null},
-  y: {label: "meters behind", grid: true, reverse: true},
+  x: {type: "time", label: null, tickFormat: fmt.clock},
+  y: {transform: fmt.shortOf, label: `${fmt.shortScale.label} behind`, grid: true, reverse: true},
   color: {domain: riders.map(r => r.name), range: riders.map(r => r.color), legend: true},
   marks: [
     Plot.ruleY([0]),
     Plot.lineY(behind, {x: "ts", y: "behind", stroke: "rider", strokeWidth: 1.5}),
     Plot.tip(behind, Plot.pointerX({x: "ts", y: "behind", stroke: "rider",
-      title: d => `${d.rider}: ${d.behind < 1 ? "leading" : `${d.behind.toFixed(0)} m behind`}\n${fmt.time(d.ts)}`}))
+      title: d => `${d.rider}: ${d.behind < 1 ? "leading" : `${fmt.distanceM(d.behind)} behind`}\n${fmt.time(d.ts)}`}))
   ]
 }))}</div>
 
@@ -260,7 +260,7 @@ function hrCard(title, value, format) {
 <div class="card">${resize(width => Plot.plot({
   title: "Effort: heart rate as % of each rider's usual foiling heart rate (1-minute average)",
   width, height: 260,
-  x: {type: "time", label: null},
+  x: {type: "time", label: null, tickFormat: fmt.clock},
   y: {label: "% of usual", grid: true, tickFormat: d => `${(d * 100).toFixed(0)}`},
   color: {domain: hrRiders.map(r => r.name), range: hrRiders.map(r => r.color), legend: true},
   marks: [
@@ -276,8 +276,8 @@ function hrCard(title, value, format) {
 <div class="card">${resize(width => Plot.plot({
   title: "1k average speed",
   width, height: 260,
-  x: {type: "time", label: null},
-  y: {label: "km/h", grid: true},
+  x: {type: "time", label: null, tickFormat: fmt.clock},
+  y: {...fmt.speedScale, grid: true},
   color: {domain: riders.map(r => r.name), range: riders.map(r => r.color), legend: true},
   marks: riders.map(r => Plot.lineY(r.csv, {x: "ts", y: "avg_speed_1k", stroke: r.color, strokeWidth: 1.5}))
 }))}</div>

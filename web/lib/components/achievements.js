@@ -13,7 +13,7 @@ import * as hst from "./hst.js";
 import {runRelevance} from "./relevance.js";
 import {DEFAULT_ACTIVITY} from "./scope.js";
 
-const km = m => `${(m / 1000).toFixed(2)} km`;
+const km = m => fmt.distanceKm(m / 1000, 2);
 const bpm = v => `${Math.round(v)} bpm`;
 
 // Each category: how to read it off a run, how to show it, and a score
@@ -29,7 +29,7 @@ const milestones = [100, 250, 500, ...d3.range(1000, 100001, 500)];
 
 export const categories = [
   {key: "run_dist", label: "Longest run", color: "#59a14f",
-   value: d => d.distance_km, score: v => Math.round(v * 100), fmt: v => `${v.toFixed(2)} km`},
+   value: d => d.distance_km, score: v => Math.round(v * 100), fmt: v => fmt.distanceKm(v, 2)},
   {key: "seg_dist", needs: "foil", label: "Longest foil (distance)", color: "#4269d0",
    value: d => d.longest_segment_distance, score: v => Math.round(v / 10), fmt: km},
   {key: "seg_time", needs: "foil", label: "Longest foil (time)", color: "#6cc5b0",
@@ -43,7 +43,7 @@ export const categories = [
   {key: "max_speed", label: "Top speed", color: "#efb118",
    value: d => d.max_speed_kmh, score: v => Math.round(v * 10), fmt: fmt.speed},
   {key: "best_1k", label: "Best km", color: "#a463f2",
-   value: d => d.max_speed_1k, score: v => -Math.round(3600 / v), fmt: fmt.paceNoUnit},
+   value: d => d.max_speed_1k, score: v => -Math.round(3600 / v), fmt: fmt.kmTime},
   {key: "foil_speed", needs: "foil", label: "Best avg foiling speed", color: "#97bbf5",
    value: foilingSpeed,
    score: v => Math.round(v * 10), fmt: fmt.speed},
@@ -55,7 +55,7 @@ export const categories = [
   // Mostly on foil, so a day that never got going doesn't count.
   {key: "light_wind", needs: "foilDownwind", label: "Lightest wind foiled", color: "#9498a0",
    eligible: d => fullRun(d) && d.pct_dist_on_foil >= 0.8,
-   value: d => d.avg_wavg, score: v => -Math.round(v), fmt: v => `${Math.round(v)} kn`},
+   value: d => d.avg_wavg, score: v => -Math.round(v), fmt: v => fmt.windWhole(v)},
   // Dry as the rest of the dashboard defines it (data.js isDry).
   {key: "dry", needs: "foilDownwind", label: "Longest dry run", color: "#e45756",
    value: d => d.dry ? d.distance_km * 1000 : null, score: v => Math.round(v / 10), fmt: km},

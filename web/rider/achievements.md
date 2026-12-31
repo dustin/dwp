@@ -132,7 +132,7 @@ const card = ({run, records}) => htl.html`<a class="card ach-run" id=${`run-${ru
   <div class="ach-head">
     <span class="ach-date">${shortDate(run.ts)}</span>
     <span class="ach-route">${route(run)}</span>
-    <span class="ach-sub">${[`${run.distance_km.toFixed(1)} km`, allActivities ? activityName(run.activity) : null, run.foil].filter(Boolean).join(" · ")}</span>
+    <span class="ach-sub">${[`${fmt.distanceKm(run.distance_km, 1)}`, allActivities ? activityName(run.activity) : null, run.foil].filter(Boolean).join(" · ")}</span>
   </div>
   <div class="ach-badges">${records.map(badge)}</div>
 </a>`;

@@ -135,7 +135,7 @@ function aRose(d3, svg, width, height, wind, idx, colors, off) {
   const inset = addWindRose(d3, svg, wind, {
     x: centerX,
     y: centerY,
-    title: "Wind Speed " + idx + " (knots)",
+    title: `Wind Speed ${idx} (${fmt.windLabel})`,
     scheme: [0, 15, 20, 25, 30].map(colors),
     scale
   });
@@ -189,9 +189,9 @@ function aRose(d3, svg, width, height, wind, idx, colors, off) {
   <div class="card">
     <h2>Distance Traveled</h2>
     <span class="big">
-      <span class="run1">${runMeta1.distance_km.toFixed(2)} km</span>
+      <span class="run1">${fmt.distanceKm(runMeta1.distance_km, 2)}</span>
       /<br/>
-      <span class="run2">${runMeta2.distance_km.toFixed(2)} km</span>
+      <span class="run2">${fmt.distanceKm(runMeta2.distance_km, 2)}</span>
     </span>
   </div>
 
@@ -199,11 +199,11 @@ function aRose(d3, svg, width, height, wind, idx, colors, off) {
     <h2>Distance Traveled on Foil</h2>
     <span class="big">
       <span class="run1">
-        ${known(runMeta1.distance_on_foil, d => `${(d / 1000).toFixed(2)} km (${(runMeta1.pct_dist_on_foil * 100).toFixed(0)}%)`)}
+        ${known(runMeta1.distance_on_foil, d => `${fmt.distanceKm(d / 1000, 2)} (${(runMeta1.pct_dist_on_foil * 100).toFixed(0)}%)`)}
       </span>
       /<br/>
       <span class="run2">
-        ${known(runMeta2.distance_on_foil, d => `${(d / 1000).toFixed(2)} km (${(runMeta2.pct_dist_on_foil * 100).toFixed(0)}%)`)}
+        ${known(runMeta2.distance_on_foil, d => `${fmt.distanceKm(d / 1000, 2)} (${(runMeta2.pct_dist_on_foil * 100).toFixed(0)}%)`)}
       </span>
     </span>
   </div>
@@ -211,18 +211,18 @@ function aRose(d3, svg, width, height, wind, idx, colors, off) {
   <div class="card">
     <h2>Longest Continuous Foiling Segment</h2>
     <span class="big">
-      <span class="run1">${known(runMeta1.longest_segment_distance, d => `${(d / 1000).toFixed(2)} km`)}</span>
+      <span class="run1">${known(runMeta1.longest_segment_distance, d => `${fmt.distanceKm(d / 1000, 2)}`)}</span>
       /<br/>
-      <span class="run2">${known(runMeta2.longest_segment_distance, d => `${(d / 1000).toFixed(2)} km`)}</span>
+      <span class="run2">${known(runMeta2.longest_segment_distance, d => `${fmt.distanceKm(d / 1000, 2)}`)}</span>
     </span>
   </div>
 
   <div class="card">
     <h2>Furthest From Land</h2>
     <span class="big">
-      <span class="run1">${known(runMeta1.max_distance, d => `${(d / 1000).toFixed(2)} km`)}</span>
+      <span class="run1">${known(runMeta1.max_distance, d => `${fmt.distanceKm(d / 1000, 2)}`)}</span>
       /<br/>
-      <span class="run2">${known(runMeta2.max_distance, d => `${(d / 1000).toFixed(2)} km`)}</span>
+      <span class="run2">${known(runMeta2.max_distance, d => `${fmt.distanceKm(d / 1000, 2)}`)}</span>
     </span>
   </div>
 
@@ -249,9 +249,9 @@ function aRose(d3, svg, width, height, wind, idx, colors, off) {
   <div class="card">
     <h2>Best km</h2>
     <span class="big">
-      <span class="run1">${known(runMeta1.max_speed_1k, fmt.paceNoUnit)}</span>
+      <span class="run1">${known(runMeta1.max_speed_1k, fmt.kmTime)}</span>
       /<br/>
-      <span class="run2">${known(runMeta2.max_speed_1k, fmt.paceNoUnit)}</span>
+      <span class="run2">${known(runMeta2.max_speed_1k, fmt.kmTime)}</span>
     </span>
   </div>
 
@@ -306,7 +306,7 @@ function experienceTable(a, b) {
   const cols = [
     ["Total", m => m.sec_before, fmt.hours],
     ["On foil", m => m.foil_sec_before, fmt.hours],
-    ["Distance", m => m.odometer_km, km => `${fmt.comma(Math.round(km))} km`],
+    ["Distance", m => m.odometer_km, km => `${fmt.distanceKm(km, 0)}`],
     ["Runs", m => m.runs_before, fmt.comma],
   ];
   const row = (label, cls, cell) => html`<tr><td class=${cls}>${label}</td>${cols.map(c => html`<td>${cell(c)}</td>`)}</tr>`;
@@ -335,15 +335,15 @@ function experienceTable(a, b) {
 <div class="card">${resize(width => Plot.plot({
   title: `Distance ${label1} is ahead of ${label2} (negative: behind)`,
   width, height: 240,
-  x: {type: "time", label: null},
-  y: {label: "meters", grid: true},
+  x: {type: "time", label: null, tickFormat: fmt.clock},
+  y: {transform: fmt.shortOf, label: fmt.shortScale.label, grid: true},
   marks: [
     Plot.ruleY([0]),
     Plot.areaY(gap, {x: "ts", y: d => Math.max(0, d.gap), fill: "hsl(140, 80%, 45%)", fillOpacity: 0.3}),
     Plot.areaY(gap, {x: "ts", y: d => Math.min(0, d.gap), fill: "hsl(30, 85%, 55%)", fillOpacity: 0.3}),
     Plot.lineY(gap, {x: "ts", y: "gap", strokeWidth: 1.5}),
     Plot.tip(gap, Plot.pointerX({x: "ts", y: "gap",
-      title: d => `${fmt.timestamp(d.ts)}\n${d.gap >= 0 ? label1 : label2} ahead by ${Math.abs(d.gap).toFixed(0)} m`}))
+      title: d => `${fmt.timestamp(d.ts)}\n${d.gap >= 0 ? label1 : label2} ahead by ${fmt.distanceM(Math.abs(d.gap))}`}))
   ]
 }))}</div>` : ""}</div>
 
@@ -352,7 +352,7 @@ function experienceTable(a, b) {
 <div class="card">${
 resize(width => Plot.plot({
     title: "Speed",
-    width, x: {tickFormat: fmt.distanceM},
+    width, x: {tickFormat: fmt.distanceM}, y: fmt.speedScale,
     marks: [
         Plot.lineY(runCsv1, { x: "distance", y: "speed", stroke: "green",
                              opacity: 0.5, strokeWidth: 1 }),
@@ -393,7 +393,7 @@ const windChart = (w, other, idx, label) => w?.length > 0 && other?.length > 0
       title: `Wind Speed (${label})`,
       width,
       color: { legend: false },
-      y: { domain: [0, windymax], label: "knots" },
+      y: { ...fmt.windScale, domain: [0, fmt.windOf(windymax)] },
       x: { tickFormat: d => fmt.seconds(d / 1000) },
       marks: tl.makeWindMarks(w, other, idx, `wind${idx + 1}`, colorizers),
     }))
@@ -472,15 +472,15 @@ function pace(speed) {
   return (60/speed);
 }
 
-const splits1 = tl.computeSplits(runCsv1);
-const splits2 = tl.computeSplits(runCsv2);
+const splits1 = tl.computeSplits(runCsv1, fmt.distanceUnitM);
+const splits2 = tl.computeSplits(runCsv2, fmt.distanceUnitM);
 
 const maxSplitY = Math.max(
   ...splits1.map(d => d.max_speed),
   ...splits2.map(d => d.max_speed)
 );
 
-const maxPaceY = Math.min(5, Math.max(
+const maxPaceY = Math.min(5 * fmt.distanceUnitM / 1000, Math.max(
   ...splits1.map(d => d.avg_pace),
   ...splits2.map(d => d.avg_pace)
 ));
@@ -496,7 +496,7 @@ const maxHRY = Math.max(
 resize((width) => Plot.plot({
       title: `Speed (${label1})`,
       color: { legend: true },
-      width, x: { interval: 1, label: "km" }, y: { domain: [0, maxSplitY] },
+      width, x: { interval: 1, label: fmt.distanceLabel }, y: { ...fmt.speedScale, domain: [0, fmt.speedOf(maxSplitY)] },
       marks: [
         Plot.rect(splits1,{x:"split",y1:"min_speed",y2:"max_speed", fill: "green", opacity: 0.2,
           title: d => `${fmt.speedNoUnit(d.min_speed)}–${fmt.speed(d.max_speed)}\n${fmt.pace(d.avg_speed)}\n${fmt.speed(d.avg_speed)} avg`
@@ -511,7 +511,7 @@ resize((width) => Plot.plot({
   resize((width) => Plot.plot({
       title: `Speed (${label2})`,
       color: { legend: true },
-      width, x: { interval: 1, label: "km" }, y: { domain: [0, maxSplitY] },
+      width, x: { interval: 1, label: fmt.distanceLabel }, y: { ...fmt.speedScale, domain: [0, fmt.speedOf(maxSplitY)] },
       marks: [
         Plot.rect(splits2,{x:"split",y1:"min_speed",y2:"max_speed", fill: "orange", opacity: 0.2,
           title: d => `${fmt.speedNoUnit(d.min_speed)}–${fmt.speed(d.max_speed)}\n${fmt.pace(d.avg_speed)}\n${fmt.speed(d.avg_speed)} avg`
@@ -531,7 +531,7 @@ resize((width) => Plot.plot({
       title: `Pace (${label1})`,
       color: { legend: true },
       clip: true,
-      width, x: { interval: 1, label: "km" }, y: { domain: [1, maxPaceY] },
+      width, x: { interval: 1, label: fmt.distanceLabel }, y: { domain: [1, maxPaceY] },
       marks: [
       Plot.line(splits1, {x: "split", y: "avg_pace", stroke: "green", strokeWidth: 2}),
       Plot.line(splits2, {x: "split", y: "avg_pace", stroke: "orange", strokeWidth: 2, strokeDasharray: "4,4"}),
@@ -546,7 +546,7 @@ resize((width) => Plot.plot({
       title: `Pace (${label2})`,
       color: { legend: true },
       clip: true,
-      width, x: { interval: 1, label: "km" }, y: { domain: [1, maxPaceY] },
+      width, x: { interval: 1, label: fmt.distanceLabel }, y: { domain: [1, maxPaceY] },
       marks: [
         Plot.barY(splits2,{x:"split",y:"avg_pace", fill: "orange", opacity: 0.2,
           title: (d => `${fmt.pace(d.avg_speed)}\n${fmt.speed(d.avg_speed)}`) }),
@@ -565,7 +565,7 @@ resize((width) => Plot.plot({
 resize((width) => Plot.plot({
       title: `Heart Rate (${label1})`,
       color: { legend: true },
-      width, x: { interval: 1, label: "km" }, y: { domain: [0, maxHRY] },
+      width, x: { interval: 1, label: fmt.distanceLabel }, y: { domain: [0, maxHRY] },
       marks: [
         Plot.rect(splits1,{x:"split",y1:"min_hr",y2:"max_hr", fill: 'green', opacity: 0.2,
           title: d => `${d.min_hr} - ${d.max_hr} bpm`
@@ -580,7 +580,7 @@ resize((width) => Plot.plot({
   resize((width) => Plot.plot({
       title: `Heart Rate (${label2})`,
       color: { legend: true },
-      width, x: { interval: 1, label: "km" }, y: { domain: [0, maxHRY] },
+      width, x: { interval: 1, label: fmt.distanceLabel }, y: { domain: [0, maxHRY] },
       marks: [
         Plot.rect(splits2,{x:"split",y1:"min_hr",y2:"max_hr", fill: 'darkorange', opacity: 0.2,
           title: d => `${d.min_hr} - ${d.max_hr} bpm`

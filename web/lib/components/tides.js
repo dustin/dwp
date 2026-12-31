@@ -105,7 +105,8 @@ export function enoughSpans(extremes, level, start, end) {
     .map(s => ({ start: s.start < start ? start : s.start, end: s.end > end ? end : s.end }));
 }
 
-const ft = h => `${h.toFixed(1)}′`;
+// Heights in the viewer's unit: 2.1′ in feet, 0.6 m in meters.
+const ft = fmt.heightShort;
 const dur = ms => `${Math.floor(ms / 36e5)}h${String(Math.round((ms % 36e5) / 6e4)).padStart(2, '0')}`;
 
 export function renderTideChart(spot, extremes, { start, end, now, width }) {
@@ -124,7 +125,7 @@ export function renderTideChart(spot, extremes, { start, end, now, width }) {
     marginLeft: 36,
     marginTop: 24,
     x: { type: 'time', domain: [start, end], tickFormat: fmt.timeTick, ticks: hst.timeHour.every(width < 500 ? 6 : 3) },
-    y: { domain: [Math.min(-0.3, d3.min(ex, d => d.height) - 0.4), yMax], label: 'ft', grid: true, tickFormat: d => `${d}′` },
+    y: { domain: [Math.min(-0.3, d3.min(ex, d => d.height) - 0.4), yMax], ...fmt.heightScale, grid: true, tickFormat: d => (fmt.heightLabel === 'ft' ? `${d}′` : `${d}`) },
     marks: [
       Plot.areaY(curve, { x: 'time', y: 'height', fill: 'var(--theme-blue, #4269d0)', fillOpacity: 0.12 }),
       level == null ? null : Plot.areaY(curve, {
@@ -193,6 +194,6 @@ export function tideCard({ spot, extremes, start, end, now }, { resize, html, hr
       <span style="font-weight:600">${fmt.clock(now)} ${nowSummary(spot, extremes, now)}</span>
     </div>
     ${resize(width => renderTideChart(spot, extremes, { start, end, now, width }))}
-    <div class="muted">${next ? `Next ${next.high ? 'high' : 'low'} ${fmt.clock(next.time)} ${ft(next.height)} · ` : ''}${STATIONS[spot.station].name} predictions, ft above MLLW · <a href=${href}>all spots →</a></div>
+    <div class="muted">${next ? `Next ${next.high ? 'high' : 'low'} ${fmt.clock(next.time)} ${ft(next.height)} · ` : ''}${STATIONS[spot.station].name} predictions, ${fmt.heightLabel} above MLLW · <a href=${href}>all spots →</a></div>
   </div>`;
 }

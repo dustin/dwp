@@ -158,27 +158,27 @@ function boardBreakdown(items) {
   </div>
   <div class="card">
     <h2>Distance Traveled</h2>
-    <span class="big">${fmt.comma(totals.dist.toFixed(2))} km</span>
+    <span class="big">${fmt.distanceKm(totals.dist, 2)}</span>
     ${boardBreakdown(boards.map(f => ({
-      board: f, value: boardStats.get(f).dist, text: fmt.comma(boardStats.get(f).dist.toFixed(2)) + " km"
+      board: f, value: boardStats.get(f).dist, text: fmt.distanceKm(boardStats.get(f).dist, 2)
     })))}
   </div>
   <div class="card only-foil">
     <h2>Distance on Foil</h2>
-    <span class="big">${fmt.comma(totals.foil_dist.toFixed(2))} km</span>
+    <span class="big">${fmt.distanceKm(totals.foil_dist, 2)}</span>
     ${boardBreakdown(boards.map(f => ({
-      board: f, value: boardStats.get(f).foil_dist, text: fmt.comma(boardStats.get(f).foil_dist.toFixed(2)) + " km"
+      board: f, value: boardStats.get(f).foil_dist, text: fmt.distanceKm(boardStats.get(f).foil_dist, 2)
     })))}
   </div>
   <div class="card only-foil">
     <h2>Longest Continuous Foiling Segment</h2>
     <span class="big">${totals.longest_seg_id ? htl.html`<a href="/run.html?id=${totals.longest_seg_id}">
-        ${(totals.longest_seg / 1000).toFixed(2)} km</a>` : ""}</span>
+        ${fmt.distanceKm(totals.longest_seg / 1000, 2)}</a>` : ""}</span>
     ${boardBreakdown(boards.map(f => {
       const best = boardStats.get(f).longest_seg;
       return best ? {
         board: f, value: best.longest_segment_distance,
-        text: (best.longest_segment_distance / 1000).toFixed(2) + " km",
+        text: fmt.distanceKm(best.longest_segment_distance / 1000, 2),
         href: `/run.html?id=${best.id}`
       } : { board: f, value: null };
     }))}
@@ -186,12 +186,12 @@ function boardBreakdown(items) {
   <div class="card no-foil">
     <h2>Longest Run</h2>
     <span class="big">${htl.html`<a href="/run.html?id=${totals.longest_run_id}">
-        ${totals.longest_run.toFixed(2)} km</a>`}</span>
+        ${fmt.distanceKm(totals.longest_run, 2)}</a>`}</span>
     ${boardBreakdown(boards.map(f => {
       const best = boardStats.get(f).longest_run;
       return best ? {
         board: f, value: best.distance_km,
-        text: best.distance_km.toFixed(2) + " km",
+        text: fmt.distanceKm(best.distance_km, 2),
         href: `/run.html?id=${best.id}`
       } : { board: f, value: null };
     }))}
@@ -199,12 +199,12 @@ function boardBreakdown(items) {
   <div class="card">
     <h2>Furthest From Land</h2>
     <span class="big">${totals.max_dist_id ? htl.html`<a href="/run.html?id=${totals.max_dist_id}">
-        ${(totals.max_dist / 1000).toFixed(2)} km</a>` : "?"}</span>
+        ${fmt.distanceKm(totals.max_dist / 1000, 2)}</a>` : "?"}</span>
     ${boardBreakdown(boards.map(f => {
       const best = boardStats.get(f).max_dist;
       return best ? {
         board: f, value: best.max_distance,
-        text: (best.max_distance / 1000).toFixed(2) + " km",
+        text: fmt.distanceKm(best.max_distance / 1000, 2),
         href: `/run.html?id=${best.id}`
       } : { board: f, value: null };
     }))}
@@ -246,12 +246,12 @@ function boardBreakdown(items) {
   <div class="card">
     <h2>Best km</h2>
     <span class="big">${htl.html`<a href="/run.html?id=${totals.max_speed_1k_id}">
-        ${fmt.paceNoUnit(totals.max_speed_1k)}</a>`}</span>
+        ${fmt.kmTime(totals.max_speed_1k)}</a>`}</span>
     ${boardBreakdown(boards.map(f => {
       const best = boardStats.get(f).max_speed_1k;
       return best ? {
         board: f, value: best.max_speed_1k,
-        text: fmt.paceNoUnit(best.max_speed_1k),
+        text: fmt.kmTime(best.max_speed_1k),
         href: `/run.html?id=${best.id}`
       } : { board: f, value: null };
     }))}
@@ -296,11 +296,11 @@ const boardFoils = boardFoilsOf(runCsv);
   resize((width) => Plot.plot({
     title: "Mileage by Board",
     width, color: { domain: boards, range: boards.map(f => boardColor(f)), legend: true },
-    x: { label: "" }, y: { label: "km", grid: true },
+    x: { label: "" }, y: { label: fmt.distanceLabel, transform: km => fmt.distanceOf(km * 1000), grid: true },
     marks: [
       Plot.lineY(boardMiles, { x: "ts", y: "km", stroke: "board", curve: "step-after" }),
       Plot.tip(boardMiles, Plot.pointerX({ x: "ts", y: "km", z: "board",
-        title: d => `${d.board}\n${fmt.date(d.ts)}\n${fmt.comma(d.km.toFixed(0))} km` }))
+        title: d => `${d.board}\n${fmt.date(d.ts)}\n${fmt.distanceKm(d.km, 0)}` }))
     ]
   }))
 }</div>
@@ -308,22 +308,22 @@ const boardFoils = boardFoilsOf(runCsv);
   resize((width) => Plot.plot({
     title: "Foils Ridden on Each Board (km)",
     width, marginLeft: 160, color: { domain: foilColor.domain(), range: foilColor.range(), unknown: "#999", legend: true },
-    x: { label: "km", grid: true }, y: { label: "", domain: boards },
+    x: { label: fmt.distanceLabel, transform: km => fmt.distanceOf(km * 1000), grid: true }, y: { label: "", domain: boards },
     marks: [
       Plot.barX(boardFoils, { y: "board", x: "km", fill: "foil", sort: { fill: "-x" },
-        title: d => `${d.board}\n${d.foil}\n${fmt.comma(d.km.toFixed(0))} km` })
+        title: d => `${d.board}\n${d.foil}\n${fmt.distanceKm(d.km, 0)}` })
     ]
   }))
 }</div>
 <div class="card no-foil">${
   resize((width) => Plot.plot({
-    title: "Best km by Board (km/h)",
+    title: `Best km by Board (${fmt.speedLabel})`,
     width, marginLeft: 160,
-    x: { label: "km/h", grid: true }, y: { label: "", domain: boards },
+    x: { ...fmt.speedScale, grid: true }, y: { label: "", domain: boards },
     marks: [
       Plot.barX(boards.filter(b => boardStats.get(b).max_speed_1k), {
         y: b => b, x: b => boardStats.get(b).max_speed_1k.max_speed_1k, fill: b => boardColor(b),
-        title: b => `${b}\n${fmt.paceNoUnit(boardStats.get(b).max_speed_1k.max_speed_1k)}` })
+        title: b => `${b}\n${fmt.kmTime(boardStats.get(b).max_speed_1k.max_speed_1k)}` })
     ]
   }))
 }</div>
@@ -378,9 +378,9 @@ Inputs.table(
       dist: d => d.toFixed(2),
       avg_speed: d => d ? `${fmt.speed(d)}` : "?",
       max_speed: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.speed(d.v)}</a>` : "?",
-      max_speed_1k: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.paceNoUnit(d.v)}</a>` : "?",
-      longest_seg: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${(d.v / 1000).toFixed(2)} km</a>` : "?",
-      max_dist: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${(d.v / 1000).toFixed(2)} km</a>` : "?",
+      max_speed_1k: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.kmTime(d.v)}</a>` : "?",
+      longest_seg: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.distanceKm(d.v / 1000, 2)}</a>` : "?",
+      max_dist: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.distanceKm(d.v / 1000, 2)}</a>` : "?",
       pct_dist_on_foil: d => d ? `${(d * 100).toFixed(0)}%` : "?",
       first: fmt.date,
       last: fmt.date

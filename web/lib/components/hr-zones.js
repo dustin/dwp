@@ -167,7 +167,7 @@ export function hardVsWindChart(rz, width, regionColor) {
     width,
     height: 300,
     grid: true,
-    x: {label: 'Average wind (kn)'},
+    x: {...fmt.windScale, label: `Average wind (${fmt.windLabel})`},
     y: {domain: [0, 100], label: '% in zones 4–5'},
     color: regionColor ? {...regionColor, legend: true} : undefined,
     marks: [
@@ -175,7 +175,7 @@ export function hardVsWindChart(rz, width, regionColor) {
         x: d => d.run.avg_wavg, y: d => 100 * d.hard, r: 4,
         fill: regionColor ? d => d.run.region : ZONE_COLORS[4], fillOpacity: 0.7,
         href: runHref, target: '_self',
-        title: d => `${runLabel(d.run)}\n${Math.round(d.run.avg_wavg)} kn · ${pct(d.hard)} in zones 4–5`,
+        title: d => `${runLabel(d.run)}\n${fmt.windWhole(d.run.avg_wavg)} · ${pct(d.hard)} in zones 4–5`,
       }),
       Plot.linearRegressionY(pts, {x: d => d.run.avg_wavg, y: d => 100 * d.hard, stroke: 'var(--theme-foreground-muted)'}),
     ],

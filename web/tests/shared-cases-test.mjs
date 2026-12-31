@@ -173,3 +173,21 @@ console.log(`ok: ${tide.heights.length} tide heights, ${tide.levels.length} leve
   }
   console.log(`ok: ${doc.cases.length} edit-rows cases`);
 }
+
+// Display units (#255): units.js, which formatters.js reads, against
+// testcases/units.json, as the apps' Units run them.
+const U = await component('units.js');
+const uc = JSON.parse(fs.readFileSync(path.join(CASES, 'units.json'), 'utf8'));
+assert.deepEqual(uc.rule.choices, U.CHOICES);
+assert.deepEqual(uc.rule.defaults, U.DEFAULTS);
+assert.deepEqual(uc.rule.wind_per_kn, U.WIND_PER_KN);
+assert.deepEqual(uc.rule.speed_per_kmh, U.SPEED_PER_KMH);
+assert.deepEqual(uc.rule.distance_unit_m, U.DISTANCE_UNIT_M);
+assert.deepEqual(uc.rule.height_per_ft, U.HEIGHT_PER_FT);
+assert.deepEqual(uc.rule.labels, U.LABELS);
+for (const c of uc.cases) {
+  const u = U.makeUnits(c.prefs);
+  const args = ['clock', 'date'].includes(c.fn) ? [new Date(c.input[0] * 1000)] : c.input;
+  assert.equal(u[c.fn](...args), c.expect, c.name);
+}
+console.log(`ok: ${uc.cases.length} units cases`);

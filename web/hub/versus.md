@@ -90,8 +90,8 @@ function recordRow(c) {
 }
 
 const bpm = v => `${Math.round(v)} bpm`;
-const km = v => `${fmt.comma(Math.round(v))} km`;
-const km1 = v => `${v.toFixed(1)} km`;
+const km = v => `${fmt.distanceKm(v, 0)}`;
+const km1 = v => `${fmt.distanceKm(v, 1)}`;
 const hrs = v => `${fmt.comma(Math.round(v))} h`;
 const n = v => fmt.comma(v);
 ```
@@ -135,11 +135,11 @@ const n = v => fmt.comma(v);
     ${versusRow("Foiling speed", A.avg.foilSpeed, B.avg.foilSpeed, fmt.speed)}
     ${versusRow("Top speed", A.avg.topSpeed, B.avg.topSpeed, fmt.speed)}
     ${versusRow("On foil", A.avg.onFoil, B.avg.onFoil, v => `${(v * 100).toFixed(0)}%`)}
-    ${versusRow("Longest foil", A.avg.segment, B.avg.segment, v => `${(v / 1000).toFixed(1)} km`)}
+    ${versusRow("Longest foil", A.avg.segment, B.avg.segment, v => `${fmt.distanceKm(v / 1000, 1)}`)}
     ${versusRow("Paddle ups", A.avg.paddleUps, B.avg.paddleUps, v => v.toFixed(1), {lower: true})}
     ${versusRow("Foiling HR", A.avg.hr, B.avg.hr, bpm, {lower: true})}
     ${versusRow("Min foiling HR", A.avg.minHr, B.avg.minHr, bpm, {lower: true})}
-    ${versusRow("Wind", A.avg.wind, B.avg.wind, v => `${v.toFixed(0)} kn`, {neutral: true})}
+    ${versusRow("Wind", A.avg.wind, B.avg.wind, v => fmt.windWhole(v), {neutral: true})}
   </div>
   <div class="card">
     <h2>Distance by month <span class="nav-age">last 12 months</span></h2>
@@ -153,11 +153,11 @@ const n = v => fmt.comma(v);
         width, height: 220, marginLeft: 40, marginBottom: 24,
         fx: {tickFormat: hst.timeFormat("%b"), label: null, padding: 0.15},
         x: {axis: null, domain: [A.name, B.name], padding: 0.05},
-        y: {grid: true, label: "km"},
+        y: {grid: true, label: fmt.distanceLabel, transform: km => fmt.distanceOf(km * 1000)},
         color: {domain: [A.name, B.name], range: [colorA, colorB], legend: true},
         marks: [
           Plot.barY(rows, {fx: "month", x: "rider", y: "km", fill: "rider", tip: true,
-            title: d => `${d.rider} · ${hst.timeFormat("%b %Y")(d.month)}\n${d.km.toFixed(0)} km`}),
+            title: d => `${d.rider} · ${hst.timeFormat("%b %Y")(d.month)}\n${fmt.distanceKm(d.km, 0)}`}),
           Plot.ruleY([0])
         ]
       });
@@ -192,7 +192,7 @@ const n = v => fmt.comma(v);
       return Plot.plot({
         width, height: 220, marginLeft: 48,
         x: {type: "time", domain: [new Date(thisYear, 0, 1), now], label: null},
-        y: {grid: true, label: "km"},
+        y: {grid: true, label: fmt.distanceLabel, transform: km => fmt.distanceOf(km * 1000)},
         color: {domain: [A.name, B.name], range: [colorA, colorB], legend: true},
         marks: [
           Plot.lineY(rows, {x: "ts", y: "km", stroke: "rider", curve: "step-after", strokeWidth: 2}),
@@ -233,7 +233,7 @@ const courseCard = ([ca, cb]) => {
       <div>${resize(width => courseGraph(Plot, [
         {name: A.name, course: ca, color: hexA, href: r => runHref(A, r)},
         {name: B.name, course: cb, color: colorB, href: r => runHref(B, r)},
-      ], {width, height: 260, date: hst.timeFormat("%Y-%m-%d")}))}</div>
+      ], {width, height: 260, date: fmt.date}))}</div>
       <div><table class="course-table">
         <thead><tr><th></th><th class="n">Runs</th><th class="n">Best</th><th class="n">Median</th><th class="n">Last 15</th></tr></thead>
         <tbody>${row(A, ca, colorA)}${row(B, cb, colorB)}</tbody></table>
@@ -260,7 +260,7 @@ const courseCard = ([ca, cb]) => {
     const weeks = d3.max(days, d => d.week) + 1;
     const across = width >= 640;
     const cell = across ? Math.min(22, Math.floor((width - 30) / weeks)) : Math.min(40, Math.floor((width - 50) / 7));
-    const title = d => `${hst.timeFormat("%a %b %-d, %Y")(d.day)}\n${A.name}: ${d.a ? `${d.a.toFixed(1)} km` : "–"}\n${B.name}: ${d.b ? `${d.b.toFixed(1)} km` : "–"}`;
+    const title = d => `${hst.timeFormat("%a %b %-d, %Y")(d.day)}\n${A.name}: ${d.a ? `${fmt.distanceKm(d.a, 1)}` : "–"}\n${B.name}: ${d.b ? `${fmt.distanceKm(d.b, 1)}` : "–"}`;
     // Cell edges in week/weekday units; `half` is 0 for A's half, 1 for B's.
     const pos = half => across
       ? {x1: d => d.week + 0.06 + half * 0.44, x2: d => d.week + 0.5 + half * 0.44, y1: d => d.dow + 0.06, y2: d => d.dow + 0.94}
