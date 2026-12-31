@@ -201,8 +201,9 @@ targets:
         NSHealthShareUsageDescription: Heart rate during your runs goes on the run's track.
         NSHealthUpdateUsageDescription: Each run is saved to Health as a paddle workout with its route.
         NSLocationWhenInUseUsageDescription: Your run's track, the spot you're at, and how far buoys are from you.
-        # Record watch motion, a test setting on the phone (App/MotionCapture.swift, #235).
-        NSMotionUsageDescription: When Record watch motion is on, the watch's motion during runs is saved for working out paddle strokes and pumping.
+        # Under water during runs (App/Submersion.swift, #237), and Record
+        # watch motion, a test setting on the phone (App/MotionCapture.swift, #235).
+        NSMotionUsageDescription: Your runs note each time you go under water, how long and how deep. With Record watch motion on, the watch's movement is saved too, for paddle strokes and pumping.
     entitlements:
       path: App/DwpWatch.entitlements
       properties:
@@ -211,6 +212,9 @@ targets:
         # Live run notifications straight to the watch (Shared/LiveAlerts.swift).
         aps-environment: development
         com.apple.developer.usernotifications.time-sensitive: true
+        # Under water during a run (App/Submersion.swift, #237): Apple Watch
+        # Ultra, to 6 m. The App ID has Shallow Depth and Pressure on.
+        com.apple.developer.submerged-shallow-depth-and-pressure: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.watch

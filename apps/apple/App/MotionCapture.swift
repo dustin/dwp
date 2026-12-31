@@ -21,7 +21,7 @@ final class MotionCapture: @unchecked Sendable {
 
     private let manager = CMBatchedSensorManager()
     private let lock = NSLock()
-    private var task: Task<Void, Never>?
+    private var task: Task<String, Never>?
     private var session: String?
 
     static func url(_ session: String) -> URL {
@@ -75,22 +75,23 @@ final class MotionCapture: @unchecked Sendable {
             do { try file.append(rows) } catch { failed = failed ?? error.localizedDescription }
             file.close()
             let mb = Double(file.bytes) / 1_048_576
-            Self.say("motion", failed.map { "capture stopped: \($0); \(count) samples" }
-                ?? "capture off: \(count) samples, " + String(format: "%.1f MB", mb))
+            return failed.map { "capture stopped: \($0); \(count) samples" }
+                ?? "capture off: \(count) samples, " + String(format: "%.1f MB", mb)
         }
     }
 
-    /// Stop and write what's left; returns once the file is closed.
-    func stop() async {
+    /// Stop and write what's left; returns once the file is closed, with
+    /// what to say in the run's events (nil: it wasn't capturing).
+    func stop() async -> String? {
         lock.lock()
         let t = task
         task = nil
         session = nil
         lock.unlock()
-        guard let t else { return }
+        guard let t else { return nil }
         manager.stopDeviceMotionUpdates()
         t.cancel()
-        await t.value
+        return await t.value
     }
 
     /// A line in the run's journal events (and the upload's GPX diagnostics).

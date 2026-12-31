@@ -239,6 +239,7 @@ final class Recorder: NSObject, ObservableObject {
         }
         location.startUpdatingLocation()
         startWorkout(at: now)
+        Submersion.shared.start()  // times under water (#237)
         tick()
         LiveSender.shared.begin()
         Pairing.shared.tellPhone()  // the phone leaves live and the upload to this run
@@ -299,6 +300,7 @@ final class Recorder: NSObject, ObservableObject {
         for f in record!.fixes { st.add(f) }
         stats = st
         MotionCapture.shared.start(record!.header.session)  // appends to the run's capture (#235)
+        Submersion.shared.start()
         lastFix = record!.fixes.last
         heartRate = record!.beats.last
         landAsker = LandAsk()
@@ -707,12 +709,20 @@ final class Recorder: NSObject, ObservableObject {
     /// Stop and save. `auto`: left running without moving; the run ends at
     /// the last movement.
     func stop(auto: Bool = false) async {
-        guard phase == .running, var rec = record else { return }
+        guard phase == .running, record != nil else { return }
         phase = .saving
         landAsk = nil
         ticker?.cancel()
         location.stopUpdatingLocation()
-        await MotionCapture.shared.stop()
+        // Their last words go in the run before it's copied and closed.
+        var last = Submersion.shared.stop()
+        if let m = await MotionCapture.shared.stop() { last.append(("motion", m)) }
+        for (e, d) in last {
+            let ev = RecorderEvent(t: Date().timeIntervalSince1970, e: e, d: d)
+            record?.events.append(ev)
+            note { try journal?.event(ev) }
+        }
+        guard var rec = record else { return }
         let now = Date().timeIntervalSince1970
         let end = auto ? min(now, (stats.lastMoved ?? stats.started) + 30) : now
         rec.ended = end
