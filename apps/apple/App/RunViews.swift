@@ -650,6 +650,8 @@ struct RunSummaryView: View {
                 Text("Run saved").font(.headline)
                 Text(String(format: "%.1f km", st.meters / 1000)).font(.system(size: 34, weight: .bold).monospacedDigit())
                 Text(facts(rec, st)).font(.footnote).foregroundStyle(.secondary)
+                // the rest of its numbers: on foil, best km, foiling HR (#244)
+                if let u = uploads.log[id] { RunStatsCard(upload: u) }
                 Text(state).font(.footnote)
                     .padding(6).frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 8).fill(Color.green.opacity(0.15)))
@@ -691,7 +693,7 @@ struct RunSummaryView: View {
 }
 
 /// The runs recorded on this watch (the last 10), newest first, with where
-/// each one stands. On the You page.
+/// each one stands; a tap shows its numbers (#244). On the You page.
 struct RecentRuns: View {
     @EnvironmentObject var uploads: RunUploads
 
@@ -702,14 +704,19 @@ struct RecentRuns: View {
                 Text("None recorded on this watch yet.").font(.footnote).foregroundStyle(.secondary)
             }
             ForEach(uploads.log.uploads) { u in
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(u.fileName.replacingOccurrences(of: ".gpx", with: "")).font(.footnote.bold())
-                    Text(([u.summary.map { String(format: "%.1f km", $0.meters / 1000) }]
-                          + [u.summary?.duration.map { "\(Int(($0 / 60).rounded())) min" }])
-                        .compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption2).foregroundStyle(.secondary)
-                    Text(Self.state(u, uploads)).font(.caption2)
+                // a tap for its numbers (#244)
+                NavigationLink { RecentRunView(upload: u) } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(u.fileName.replacingOccurrences(of: ".gpx", with: "")).font(.footnote.bold())
+                        Text(([u.summary.map { String(format: "%.1f km", $0.meters / 1000) }]
+                              + [u.summary?.duration.map { "\(Int(($0 / 60).rounded())) min" }])
+                            .compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption2).foregroundStyle(.secondary)
+                        Text(Self.state(u, uploads)).font(.caption2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .buttonStyle(.plain)
             }
         }
         .onAppear { uploads.kick() }
