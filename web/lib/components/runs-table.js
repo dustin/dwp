@@ -8,8 +8,8 @@ const HEADERS = {
   region: 'Region',
   start_beach: 'Start Beach',
   end_beach: 'End Beach',
-  distance_km: 'Run Distance (km)',
-  distance_on_foil: 'On Foil (km)',
+  distance_km: `Run Distance (${fmt.distanceLabel})`,
+  distance_on_foil: `On Foil (${fmt.distanceLabel})`,
   duration_sec: 'Run Duration',
   duration_on_foil: 'On Foil',
   max_speed_1k: 'Best km',
@@ -36,8 +36,12 @@ export function runsTableOptions(beachColor, htl, { columns, linkHref }) {
           : fmt.time(d.date);
         break;
       // Blank for a run whose activity rides no foil (dwp #118).
+      // In the viewer's distance unit (dwp #255, #260); the header says which.
+      case 'distance_km':
+        format[c] = d => d == null ? "" : fmt.distanceOf(d * 1000).toFixed(2);
+        break;
       case 'distance_on_foil':
-        format[c] = d => d == null ? "" : (d / 1000).toFixed(2);
+        format[c] = d => d == null ? "" : fmt.distanceOf(d).toFixed(2);
         break;
       case 'duration_on_foil':
         format[c] = d => d == null ? "" : fmt.seconds(d);
