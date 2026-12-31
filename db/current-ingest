@@ -14,7 +14,9 @@ layer (0.25 m), ~4 km grid, 3-hourly, tides included. Two datasets:
 - roms_hiig: the 7-day forecast, new run once a day. Its ERDDAP keeps no run
   time, so issued is when a value was first seen: a cell and hour go in only
   when its value differs from the newest one stored. Fetched at most every
-  FORECAST_EVERY, so the half-hourly job doesn't ask for it each time.
+  FORECAST_EVERY, so the half-hourly job doesn't ask for it each time: when
+  it last was is FORECAST_STAMP's modification time (not the newest issued,
+  which stays put while PacIOOS has no new run: dwp #261).
 - roms_hiig_assim: the data-assimilating hindcast (back to 2015-04-12), the
   model's best guess at what the water did. Each run re-fits the previous 3
   days, so an hour is only taken once it is SETTLED old; issued is null.
@@ -59,6 +61,8 @@ HINDCAST_START = date(2015, 4, 12)
 SETTLED = timedelta(days=3)
 RECENT = timedelta(days=10)  # how far back the regular run looks for hindcast hours
 FORECAST_EVERY = timedelta(hours=6)
+FORECAST_STAMP = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                              "dwp", "current-forecast-fetched")
 ERDDAP = "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/"
 KN = 1.943844
 BATCH = 50  # runs per transaction: run_points' windows over every run at once run out of memory
@@ -315,6 +319,23 @@ def label_runs(everything=False):
         log(f"run_current: {len(runs)} runs worked out")
 
 
+def forecast_fetched():
+    """When the forecast was last fetched for every area, or None."""
+    try:
+        return datetime.fromtimestamp(os.path.getmtime(FORECAST_STAMP), timezone.utc)
+    except OSError:
+        return None
+
+
+def forecast_was_fetched():
+    try:
+        os.makedirs(os.path.dirname(FORECAST_STAMP), exist_ok=True)
+        with open(FORECAST_STAMP, "w"):
+            pass
+    except OSError as e:
+        log(f"can't note the forecast fetch in {FORECAST_STAMP}: {e}")
+
+
 def first_run_day():
     r = duckdb("select min(date) as d from dws;", json_out=True)
     return date.fromisoformat(r[0]["d"]) if r and r[0]["d"] else HINDCAST_START
@@ -339,17 +360,21 @@ def main():
             label_runs()
             return failed
         failed = 0
-        last = newest(FORECAST, "issued")
+        last = forecast_fetched()
         if last is None or now - last >= FORECAST_EVERY:
+            fetched = True
             for area in AREAS:
                 try:
                     rows = fetch(FORECAST, area, now, "last")
                 except OSError as e:
                     log(f"{FORECAST} {area}: {e}; skipped")
                     failed = 1
+                    fetched = False
                     continue
                 store(FORECAST, rows, now)
                 log(f"{FORECAST} {area}: {len(rows)} cell-hours fetched")
+            if fetched:
+                forecast_was_fetched()
         have = newest(HINDCAST, "ts")
         t0 = max(have + timedelta(hours=1) if have else now - RECENT, now - RECENT)
         failed = hindcast(t0, settled) or failed
