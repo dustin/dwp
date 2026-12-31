@@ -104,6 +104,7 @@ final class RunUploads: NSObject, ObservableObject {
 
     func step() async {
         for u in log.uploads { handToPhone(u) }
+        MotionCapture.shared.handToPhone()  // test captures that haven't gone yet (#235)
         let running = await bg.allTasks.compactMap(\.taskDescription)
         if (notLinkedUntil ?? .distantPast) < Date() {
             for u in log.unsent where !running.contains(u.id) { send(u) }

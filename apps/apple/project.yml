@@ -201,6 +201,8 @@ targets:
         NSHealthShareUsageDescription: Heart rate during your runs goes on the run's track.
         NSHealthUpdateUsageDescription: Each run is saved to Health as a paddle workout with its route.
         NSLocationWhenInUseUsageDescription: Your run's track, the spot you're at, and how far buoys are from you.
+        # Record watch motion, a test setting on the phone (App/MotionCapture.swift, #235).
+        NSMotionUsageDescription: When Record watch motion is on, the watch's motion during runs is saved for working out paddle strokes and pumping.
     entitlements:
       path: App/DwpWatch.entitlements
       properties:

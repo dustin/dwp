@@ -623,6 +623,7 @@ struct YouView: View {
                     NavigationLink("Map emoji") { MapEmojiEditor(rider: linkedRider) }.opens("map-emoji")
                     NavigationLink("Messages") { QuickMessagesEditor() }.opens("messages")
                     NavigationLink("Notifications") { NotificationsView() }.opens("notifications")
+                    MotionCaptureToggle()
                 }
                 if runs.isAdmin {
                     Section("Admin") {
@@ -672,5 +673,23 @@ struct YouView: View {
     private var linkedRider: String? {
         guard let a = runs.log.account, a.status == "linked" else { return nil }
         return a.name
+    }
+}
+
+/// Test setting (dwp #235): the watch records its raw motion during runs,
+/// and each run's capture lands in iCloud Drive/Downwind Pro/Runs/ next to
+/// its GPX. Nothing goes to the server.
+struct MotionCaptureToggle: View {
+    @AppStorage("motion-capture") private var on = false
+
+    var body: some View {
+        Toggle(isOn: $on) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Record watch motion")
+                Text("Test: saves the watch's motion during runs to iCloud Drive, about 20 MB an hour.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onChange(of: on) { _, _ in Pairing.shared.sendToWatch() }
     }
 }

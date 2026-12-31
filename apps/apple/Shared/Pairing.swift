@@ -69,6 +69,10 @@ final class Pairing: NSObject, WCSessionDelegate {
     }
 
     func session(_ session: WCSession, didFinish transfer: WCSessionFileTransfer, error: Error?) {
+        if let m = transfer.file.metadata?["motion"] as? String {
+            Task { @MainActor in MotionCapture.shared.transferred(m, ok: error == nil) }
+            return
+        }
         guard let id = transfer.file.metadata?["upload"] as? String else { return }
         Task { @MainActor in RunUploads.shared.transferred(id, ok: error == nil) }
     }
@@ -111,6 +115,12 @@ final class Pairing: NSObject, WCSessionDelegate {
     /// A run recorded on the watch. The file goes away when this returns,
     /// so it's read here.
     func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        // A watch motion capture (#235): only kept in iCloud Drive.
+        if let meta = file.metadata, meta["motion"] is String, let name = meta["name"] as? String,
+           let data = try? Data(contentsOf: file.fileURL) {
+            ICloudRuns.save(data, name: name)
+            return
+        }
         guard let meta = file.metadata, let id = meta["upload"] as? String,
               let data = try? Data(contentsOf: file.fileURL) else { return }
         let run = WatchRun(id: id, name: meta["name"] as? String ?? "\(id).gpx",
@@ -143,6 +153,7 @@ final class Pairing: NSObject, WCSessionDelegate {
         if let msgs = try? JSONEncoder().encode(QuickMessagesStore.shared.list) { ctx["messages"] = msgs }
         ctx["riderColors"] = RiderColorsStore.shared.raw
         ctx["mapEmoji"] = UserDefaults.standard.string(forKey: MapEmoji.key) ?? ""
+        ctx["motionCapture"] = UserDefaults.standard.bool(forKey: "motion-capture")
         try? s.updateApplicationContext(ctx)
     }
     #endif

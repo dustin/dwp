@@ -298,6 +298,7 @@ final class Recorder: NSObject, ObservableObject {
         var st = RunStats(started: record!.header.started)
         for f in record!.fixes { st.add(f) }
         stats = st
+        MotionCapture.shared.start(record!.header.session)  // appends to the run's capture (#235)
         lastFix = record!.fixes.last
         heartRate = record!.beats.last
         landAsker = LandAsk()
@@ -711,6 +712,7 @@ final class Recorder: NSObject, ObservableObject {
         landAsk = nil
         ticker?.cancel()
         location.stopUpdatingLocation()
+        await MotionCapture.shared.stop()
         let now = Date().timeIntervalSince1970
         let end = auto ? min(now, (stats.lastMoved ?? stats.started) + 30) : now
         rec.ended = end
@@ -725,6 +727,7 @@ final class Recorder: NSObject, ObservableObject {
         let id = RunUploads.shared.accept(trimmed)
         phase = .done(id)
         Pairing.shared.tellPhone()
+        MotionCapture.shared.handToPhone()
         await LiveSender.shared.finish()  // before the workout ends and the app may be suspended
         await saveWorkout(trimmed)
     }
@@ -814,6 +817,8 @@ extension Recorder: HKWorkoutSessionDelegate {
             // anything from here on.
             if to == .running, s === self.session, self.phase == .running {
                 WKInterfaceDevice.current().enableWaterLock()
+                // Batched motion needs the workout session running (#235).
+                if let id = self.record?.header.session { MotionCapture.shared.start(id) }
             }
         }
     }
