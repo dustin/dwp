@@ -199,7 +199,7 @@ object DataExport {
         e.runs?.let { "$it runs" },
         e.size?.let { Formatter.formatShortFileSize(c, it) },
         e.expires?.let {
-            "link works until " + DateTimeFormatter.ofPattern(Units.current.dateTimePattern, Locale.US)
+            "link works until " + DateTimeFormatter.ofPattern(Units.current.dateTimePattern, java.util.Locale.US)
                 .format(Instant.ofEpochSecond(it.toLong()).atZone(ZoneId.systemDefault()))
         },
     ).joinToString(" · ")

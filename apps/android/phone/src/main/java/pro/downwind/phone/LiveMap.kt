@@ -713,7 +713,7 @@ private fun RiderCard(
                 Num(st.max5?.let { u.speedNum(it * 3.6) }, "max 5′")
                 Num(st.hr?.toString(), "bpm")
                 Num(Units.fixed(u.distanceOf(st.meters), 1), u.distanceLabel)
-                Num(RunText.duration(st.seconds), "time")
+                Num(RunText.clock(st.seconds), "time")
             }
             if (me != null && bearing != null) {
                 val km = Geo.meters(me.first, me.second, st.last.lat, st.last.lon) / 1000
