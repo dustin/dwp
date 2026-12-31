@@ -57,7 +57,8 @@ class CrewGoldenTest {
         assertTrue(crew.real)
         // The assertion the afternoon went by: a crew the server says is on
         // must read as on.
-        assertEquals(LiveAlerts.Flags(going = true), crew.flags)
+        // and the runs it picked (dwp #116): these activities, downwind or not
+        assertEquals(LiveAlerts.Flags(going = true, downwindOnly = false, activities = listOf("sup_foil", "wing")), crew.flags)
         assertEquals(true, crew.flags?.going)
         assertEquals(false, crew.flags?.started)
         assertEquals(false, crew.flags?.ended)

@@ -28,6 +28,15 @@ REQUIRED = [
     ("migrate-ocean-current.sql", "run_current", None),
     ("migrate-ocean-current.sql", "run_current_minutes", None),
     ("migrate-ocean-current.sql", "current_forecast", None),
+    ("migrate-notification-filters.sql", "crew_members", "runs"),
+    ("migrate-notification-filters.sql", "crew_members", "activities"),
+    ("migrate-notification-filters.sql", "push_devices", "runs"),
+    ("migrate-notification-filters.sql", "push_devices", "activities"),
+    ("migrate-notification-filters.sql", "push_devices", "unregistered_runs"),
+    ("migrate-notification-filters.sql", "push_devices", "unregistered_activities"),
+    ("migrate-notification-filters.sql", "live_sessions", "activity"),
+    ("migrate-notification-filters.sql", "push_devices", "conditions_kihei"),
+    ("migrate-notification-filters.sql", "push_devices", "conditions_ns"),
 ]
 
 
