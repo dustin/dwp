@@ -169,6 +169,7 @@ data Session = Session
   , taken       :: Map Text Timestamp -- ^ hints this rider's device took to show, and when, within 'hintShown' (logged)
   , alive       :: Maybe Alive -- ^ the latest word from the app with no new fix
   , downwind    :: Maybe Bool -- ^ what the app said the run is; Nothing: a downwind, as before
+  , activity    :: Maybe Text -- ^ the activity the app said the run is (sup_foil, wing, …; dwp #116); Nothing: it didn't say
   , fills       :: Set Timestamp -- ^ the times of points a filler brought (dwp #149)
   , route       :: Maybe RouteNow -- ^ the latest guidance on the picked route (dwp #170; not logged)
   , strayed     :: Bool -- ^ gone off the route, and not back on it since (not logged)
@@ -340,6 +341,7 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
           , taken = M.filter (>= later (negate hintShown) now) (M.union base.taken (M.fromList [(a, now) | a <- b.got <> b.acks]))
           , alive = newest alive' base.alive
           , downwind = if filling then base.downwind else b.downwind <|> base.downwind
+          , activity = if filling then base.activity else b.activity <|> base.activity
           , fills = if filling then S.union base.fills (S.fromList (map (.t) added)) else base.fills
           , route = route'
           , strayed = stray
@@ -399,7 +401,7 @@ fresh rider replay b =
   Session
     { id = b.session, device = b.device, rider, spot = b.spot, started = b.started, last = Nothing, ended = Nothing
     , went = Nothing, replay, foil = Nothing, board = Nothing, emoji = Nothing, destination = Nothing, destSeq = Nothing, destAt = Nothing
-    , escort = Nothing, points = M.empty, messages = M.empty, hints = M.empty, acked = M.empty, taken = M.empty, alive = Nothing, downwind = Nothing
+    , escort = Nothing, points = M.empty, messages = M.empty, hints = M.empty, acked = M.empty, taken = M.empty, alive = Nothing, downwind = Nothing, activity = Nothing
     , fills = S.empty, route = Nothing, strayed = False, pins = M.empty, test = b.test }
 
 -- | The conditions true of the state, found on each tick: a downwind run
@@ -425,7 +427,7 @@ markWent sid ev feed = feed {sessions = M.adjust withWent sid feed.sessions}
         { id = s.id, device = s.device, rider = s.rider, spot = s.spot, started = s.started, last = s.last
         , ended = s.ended, went = Just ev, replay = s.replay, foil = s.foil, board = s.board, emoji = s.emoji
         , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
-        , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, taken = s.taken, alive = s.alive, downwind = s.downwind
+        , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, taken = s.taken, alive = s.alive, downwind = s.downwind, activity = s.activity
         , fills = s.fills, route = s.route, strayed = s.strayed, pins = s.pins, test = s.test }
 
 -- | End the open sessions among these now, each with its ended edge,
@@ -448,7 +450,7 @@ endedAt now s =
     { id = s.id, device = s.device, rider = s.rider, spot = s.spot, started = s.started, last = s.last
     , ended = Just now, went = s.went, replay = s.replay, foil = s.foil, board = s.board, emoji = s.emoji
     , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
-    , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, taken = s.taken, alive = s.alive, downwind = s.downwind
+    , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, taken = s.taken, alive = s.alive, downwind = s.downwind, activity = s.activity
     , fills = s.fills, route = s.route, strayed = s.strayed, pins = s.pins, test = s.test }
 
 -- | An admin ends a rider's open sessions now (escorts only, runs only, or

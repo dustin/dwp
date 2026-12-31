@@ -34,7 +34,7 @@ batchOf :: Text -> Device -> [LivePoint] -> Extras -> Maybe Escort -> Bool -> [Q
 batchOf sid who points extras escort ended msgs =
   LiveBatch
     { session = sid, device = who, spot = Just "maliko", started = sec 1000
-    , points, messages = msgs, extras, escort, hints = [], acks = [], got = [], pins = [], ended, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid
+    , points, messages = msgs, extras, escort, hints = [], acks = [], got = [], pins = [], ended, near = Nothing, alive = Nothing, downwind = Nothing, activity = Nothing, route = Unsaid
     , filler = False, test = False }
 
 -- | A SUP outing (not a downwind): built whole, as 'batchOf' says.
@@ -43,7 +43,7 @@ sup =
   LiveBatch
     { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
     , points = [pointAt 1000 20.9, pointAt 1700 20.9], messages = [], extras = noExtras, escort = Nothing, hints = [], acks = [], got = [], pins = []
-    , ended = False, near = Nothing, alive = Nothing, downwind = Just False, route = Unsaid, filler = False, test = False }
+    , ended = False, near = Nothing, alive = Nothing, downwind = Just False, activity = Nothing, route = Unsaid, filler = False, test = False }
 
 -- | The rider's phone filling the watch's run (dwp #149): built whole, as
 -- 'batchOf' says.
@@ -52,7 +52,7 @@ fill sid ts ended =
   LiveBatch
     { session = sid, device = Device "phone", spot = Nothing, started = sec 1000
     , points = [pointAt t 21.0 | t <- ts], messages = [], extras = noExtras, escort = Nothing, hints = [], acks = [], got = [], pins = []
-    , ended, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = True, test = False }
+    , ended, near = Nothing, alive = Nothing, downwind = Nothing, activity = Nothing, route = Unsaid, filler = True, test = False }
 
 -- | Apply batches in turn, as walter unless the batch says another
 -- device; the feed and each batch's edges.
@@ -391,7 +391,7 @@ spec = do
     noFix =
       LiveBatch
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000, points = [], messages = []
-        , extras = noExtras, escort = Nothing, hints = [], acks = [], got = [], pins = [], ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)), downwind = Nothing, route = Unsaid, filler = False, test = False }
+        , extras = noExtras, escort = Nothing, hints = [], acks = [], got = [], pins = [], ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)), downwind = Nothing, activity = Nothing, route = Unsaid, filler = False, test = False }
     dest name lat = Extras Unsaid Unsaid (SetTo (Destination (Just name) (Latitude lat) (Longitude (-156.2)))) Unsaid
     lastOf = listToMaybe . reverse
     given x k = k x
@@ -402,7 +402,7 @@ spec = do
       LiveBatch
         { session = "e1", device = Device "d-e1", spot = Nothing, started = sec 1000, points = [pointAt 1000 20.9]
         , messages = [], extras = noExtras, escort = Just (Escort "⛵" (Just "Support") ["walter"]), hints = hs, acks = [], got = [], pins = []
-        , ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = False, test = False }
+        , ended = False, near = Nothing, alive = Nothing, downwind = Nothing, activity = Nothing, route = Unsaid, filler = False, test = False }
     routed i st = routedAs i (SetTo (RouteNow "pailolo" "Pailolo Channel" st (Just "left") 120))
     -- a run's batch with its route, built whole, as 'batchOf' says
     routedAs :: Int -> Setting RouteNow -> LiveBatch
@@ -410,13 +410,13 @@ spec = do
       LiveBatch
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
         , points = [pointAt (1000 + 10 * fromIntegral i) 20.9], messages = [], extras = noExtras, escort = Nothing
-        , hints = [], acks = [], got = [], pins = [], ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = r, filler = False, test = False }
+        , hints = [], acks = [], got = [], pins = [], ended = False, near = Nothing, alive = Nothing, downwind = Nothing, activity = Nothing, route = r, filler = False, test = False }
     -- a test run's batch (the simulator, Test mode), built whole
     tested =
       LiveBatch
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
         , points = [pointAt 1000 20.9, pointAt 1700 20.9], messages = [], extras = noExtras, escort = Nothing, hints = [], acks = [], got = [], pins = []
-        , ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = False, test = True }
+        , ended = False, near = Nothing, alive = Nothing, downwind = Nothing, activity = Nothing, route = Unsaid, filler = False, test = True }
     -- a rider's batch with its pins (dwp #194), built whole
     pinned :: [(Double, Double)] -> [(Double, Maybe Text)] -> LiveBatch
     pinned pts ps =
@@ -424,7 +424,7 @@ spec = do
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
         , points = [pointAt t lat | (t, lat) <- pts], messages = [], extras = noExtras, escort = Nothing
         , hints = [], acks = [], got = [], pins = [LivePin (sec t) n | (t, n) <- ps], ended = False, near = Nothing
-        , alive = Nothing, downwind = Nothing, route = Unsaid, filler = False, test = False }
+        , alive = Nothing, downwind = Nothing, activity = Nothing, route = Unsaid, filler = False, test = False }
     -- a rider's batch acknowledging hints, built whole
     acking as = receiving [] as
     -- a rider's batch saying which hints its device took, and which it acknowledged
@@ -432,7 +432,7 @@ spec = do
       LiveBatch
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
         , points = [pointAt 1010 20.9], messages = [], extras = noExtras, escort = Nothing
-        , hints = [], acks = as, got = gs, pins = [], ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = False, test = False }
+        , hints = [], acks = as, got = gs, pins = [], ended = False, near = Nothing, alive = Nothing, downwind = Nothing, activity = Nothing, route = Unsaid, filler = False, test = False }
     written :: [(Text, Text)] -> Value
     written kvs = object (["id" .= ("h1-00000000" :: Text), "t" .= (1000 :: Double)] <> [Key.fromText k .= v | (k, v) <- kvs])
     withEmoji :: Value -> Object

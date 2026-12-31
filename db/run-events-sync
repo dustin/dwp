@@ -135,7 +135,8 @@ def row(e):
 
 CREW_COLS = [("id", "UUID"), ("name", "VARCHAR")]
 MEMBER_COLS = [("crew", "UUID"), ("rider", "VARCHAR"), ("going", "VARCHAR"),
-               ("started", "VARCHAR"), ("ended", "VARCHAR"), ("messages", "VARCHAR"), ("help", "VARCHAR")]
+               ("started", "VARCHAR"), ("ended", "VARCHAR"), ("messages", "VARCHAR"), ("help", "VARCHAR"),
+               ("runs", "VARCHAR"), ("activities", "VARCHAR")]
 
 
 def save_crews(crews, members):
@@ -146,15 +147,19 @@ def save_crews(crews, members):
     memberships point at the id."""
     crew_rows = [(c["id"], c["name"]) for c in crews]
     # help: an older dwp-api has no such flag, and help was on for everyone then
+    # runs, activities (dwp #116): an older dwp-api has neither, and every
+    # crew heard about every run then; activities go as JSON text, a list here
     member_rows = [(m["crew"], m["rider"], m["going"], m["started"], m["ended"], m["messages"],
-                    m.get("help", "notify")) for m in members]
+                    m.get("help", "notify"), m.get("runs", "all"),
+                    None if m.get("activities") is None else json.dumps(m["activities"])) for m in members]
     duckdb(temp_table("new_crews", CREW_COLS, crew_rows) + "\n"
            + temp_table("new_members", MEMBER_COLS, member_rows) + """
         begin transaction;
         delete from crew_members;
         delete from crews;
         insert into crews by name select * from new_crews;
-        insert into crew_members by name select * from new_members;
+        insert into crew_members by name
+        select * replace (activities::JSON::VARCHAR[] as activities) from new_members;
         commit;
         """, what="crews replace")
     return len(crew_rows)
@@ -224,7 +229,7 @@ TABLES = [
       c("foil", "VARCHAR"), c("board", "VARCHAR"), c("dest", "VARCHAR"), c("dest_lat", "DOUBLE"),
       c("dest_lon", "DOUBLE"), c("dest_seq", "BIGINT"), c("dest_at", "EPOCH"), c("escort", "VARCHAR"),
       c("escort_label", "VARCHAR"), c("escort_for", "LIST"), c("downwind", "BOOLEAN"),
-      c("changed", "EPOCH", "changed_at"), c("emoji", "VARCHAR"), c("stopped", "EPOCH")],
+      c("changed", "EPOCH", "changed_at"), c("emoji", "VARCHAR"), c("stopped", "EPOCH"), c("activity", "VARCHAR")],
      ["changed", "id"]),
     ("live_points", "live_points",
      [c("session", "VARCHAR"), c("t", "EPOCH"), c("lat", "DOUBLE"), c("lon", "DOUBLE"), c("spd", "DOUBLE"),
@@ -263,7 +268,9 @@ TABLES = [
       c("ended", "BOOLEAN"), c("updated", "EPOCH"), c("messages", "BOOLEAN"), c("help", "BOOLEAN"),
       c("arriving", "INTEGER"), c("going", "BOOLEAN"), c("unregistered_going", "BOOLEAN"),
       c("unregistered_started", "BOOLEAN"), c("unregistered_ended", "BOOLEAN"),
-      c("unregistered_messages", "BOOLEAN"), c("unregistered_help", "BOOLEAN")], []),
+      c("unregistered_messages", "BOOLEAN"), c("unregistered_help", "BOOLEAN"),
+      c("runs", "VARCHAR"), c("activities", "LIST"), c("unregistered_runs", "VARCHAR"),
+      c("unregistered_activities", "LIST")], []),
     ("push_asks", "push_asks",
      [c("device", "VARCHAR"), c("rider", "VARCHAR"), c("minutes", "INTEGER"), c("day", "DATE"),
       c("fired", "DATE")], []),

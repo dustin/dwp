@@ -16,9 +16,11 @@ module Store.Crews
 import           API.Check       (Check, refuse)
 import           API.Crews       (CrewChange (..), CrewId (..), CrewRoster, CrewRow (..),
                                   CrewSet (..), CrewView (..), Flags (..), MemberRow (..),
-                                  crewViews, joined, nameTaken, rostersOf)
+                                  Runs, activitiesJson, crewViews, downwindRuns, joined,
+                                  nameTaken, rostersOf, runsOf, runsText)
 import           API.Types       (Device (..), Notify (..), Rider (..))
 import           Data.Either     (rights)
+import           Data.Foldable   (for_)
 import           Data.List       (find)
 import qualified Data.UUID.V4    as UUID4
 import           Data.Text       (Text)
@@ -59,6 +61,7 @@ memberOf r =
     <*> colEither "ended" r
     <*> colEither "messages" r
     <*> colEither "help" r
+    <*> (runsOf <$> colEither "runs" r <*> colEither "activities" r)
 
 -- * What a device is shown and may change
 
@@ -104,7 +107,12 @@ setCrewFlags c who cs = riderOf c who >>= \case
         n <- changes c
         if n == 0
           then pure (refuse "that crew's membership isn't where its id says it is")
-          else pure <$> views c who (Just r)
+          else do
+            -- which runs only when the app said: an older one doesn't know them
+            for_ cs.setRuns \rs -> execute c
+              "UPDATE crew_members SET runs = ?, activities = ? WHERE crew = ? AND rider = ?"
+              [toField (runsText rs), toField (activitiesJson rs), toField cs.setCrew, toField r]
+            pure <$> views c who (Just r)
 
 -- | The list both routes answer with: the crews, every membership, and what
 -- the device says of its own two. Nothing for a rider means no real crew.
@@ -115,8 +123,12 @@ views c who r = do
   switches <- queryOne c "SELECT * FROM push_devices WHERE device = ?" [toField who]
   pure (crewViews r (registered switches) (unregistered switches) cs ms)
   where
-    registered s = flagsOf "going" "started" "ended" "messages" "help" s
-    unregistered s = flagsOf "unregistered_going" "unregistered_started" "unregistered_ended" "unregistered_messages" "unregistered_help" s
+    registered s = (flagsOf "going" "started" "ended" "messages" "help" s, runsFrom "runs" "activities" s)
+    unregistered s = ( flagsOf "unregistered_going" "unregistered_started" "unregistered_ended" "unregistered_messages" "unregistered_help" s
+                     , runsFrom "unregistered_runs" "unregistered_activities" s )
+    -- a device that hasn't registered is on the default (dwp #116)
+    runsFrom :: Text -> Text -> Maybe Row -> Runs
+    runsFrom rk ak = maybe downwindRuns \row -> runsOf (col rk row) (col ak row)
     -- push_devices keeps its switches as the 0s and 1s they have always
     -- been; a device that hasn't registered says nothing of its own, and so
     -- is off for both virtual crews (help included: it has nowhere to go)

@@ -37,7 +37,8 @@ import           Push.Notice
 import           Push.Replies               (Outcome (..), apnsOutcome,
                                              fcmOutcome)
 import           Spec.World
-import           Store.Db                   (execute, toField, writing)
+import           Store.Db                   (col, execute, query, reading, toField,
+                                             writing)
 import           Test.Hspec
 
 spec :: Spec
@@ -175,6 +176,34 @@ spec = do
       crew w "maui" [("walter", (Ignore, Notify, Ignore, Ignore)), ("jeff", silent)]
       live w secretA [-60, -30] []
       ticks w now0 `shouldReturn` []
+
+    -- dwp #116
+    it "hears only about downwinds unless the crew says otherwise, and always a call for help" do
+      w <- newWorld
+      link w secretA "walter"
+      link w secretB "jeff"
+      nobody w secretA
+      nobody w secretB
+      crew w "maui" [("walter", silent), ("jeff", (Ignore, Notify, Ignore, Notify))]
+      liveAs w secretA "s1-00000000" [-60, -30]
+        [("downwind", Bool False), ("activity", "sup"), ("messages", toJSONList [needHelp])]
+      map (\(d, a) -> (d, a.title)) <$> sending w (later 1 now0)
+        `shouldReturn` [(deviceFor secretB, "walter: Need help")]
+
+    it "hears about the activities a crew picked, downwinds or not" do
+      w <- newWorld
+      link w secretA "walter"
+      link w secretB "jeff"
+      nobody w secretA
+      nobody w secretB
+      crew w "maui" [("walter", silent), ("jeff", (Ignore, Notify, Ignore, Ignore))]
+      cid <- crewIdOf w "maui"
+      void $ signedPost w secretB "/app/crews/flags"
+        [ ("crew", toJSON cid), ("going", Bool False), ("started", Bool True), ("ended", Bool False), ("messages", Bool False)
+        , ("downwind_only", Bool False), ("activities", toJSONList ["wing" :: Text]) ]
+      liveAs w secretA "s1-00000000" [-60, -30] [("downwind", Bool False), ("activity", "wing")]
+      liveAs w secretA "s2-00000000" [-60, -30] [("activity", "sup_foil")]
+      ticks w now0 `shouldReturn` [(deviceFor secretB, "walter started a run at Maliko")]
 
     it "cannot silence a device that wants to hear" do
       w <- newWorld
@@ -386,6 +415,14 @@ crew w name members = do
       execute c "INSERT INTO crew_members(crew, rider, going, started, ended, messages) VALUES (?, ?, ?, ?, ?, ?)"
         [ toField (CrewId cid), toField rider, toField going, toField started
         , toField ended, toField messages ]
+
+-- | A crew's id, by its name.
+crewIdOf :: World -> Text -> IO CrewId
+crewIdOf w name = do
+  rows <- reading w.db \c -> query c "SELECT id FROM crews WHERE name = ?" [toField name]
+  case rows of
+    (r : _) -> pure (col "id" r)
+    [] -> fail ("no crew " <> T.unpack name)
 
 bot :: World -> Text -> [Pair] -> IO ()
 bot w kind fields = runIn w (handleCommand kind (encode (object (("id" .= ("c1" :: Text)) : fields)))) `shouldReturn` Right ()

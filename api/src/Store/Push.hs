@@ -13,7 +13,8 @@ module Store.Push
   , pushSwitch
   ) where
 
-import           API.Crews            (Flags (..), memberships)
+import           API.Crews            (Flags (..), Runs, activitiesJson, downwindRuns,
+                                       memberships, runsOf, runsText)
 import           API.Events           (checkRun, runDay)
 import           API.Exports          (ExportRow (..))
 import           API.Live             (guestName)
@@ -54,11 +55,12 @@ register :: Conn -> Device -> Registration -> [Ask] -> Timestamp -> IO [Ask]
 register c who reg cs now = do
   case reg of
     Unregister -> execute c "DELETE FROM push_devices WHERE device = ?" [toField who]
-    Register {target = t, registered, unregistered, unregisteredHelp} -> execute c
+    Register {target = t, registered, unregistered, unregisteredHelp, runs, unregisteredRuns} -> execute c
       "INSERT INTO push_devices(device, platform, app, token, started, ended, updated,\
       \ messages, help, arriving, going, unregistered_going, unregistered_started,\
-      \ unregistered_ended, unregistered_messages, unregistered_help)\
-      \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)\
+      \ unregistered_ended, unregistered_messages, unregistered_help,\
+      \ runs, activities, unregistered_runs, unregistered_activities)\
+      \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\
       \ ON CONFLICT(device) DO UPDATE SET\
       \ platform = excluded.platform, app = excluded.app, token = excluded.token,\
       \ started = excluded.started, ended = excluded.ended, updated = excluded.updated,\
@@ -67,7 +69,11 @@ register c who reg cs now = do
       \ unregistered_started = excluded.unregistered_started,\
       \ unregistered_ended = excluded.unregistered_ended,\
       \ unregistered_messages = excluded.unregistered_messages,\
-      \ unregistered_help = coalesce(excluded.unregistered_help, unregistered_help)"
+      \ unregistered_help = coalesce(excluded.unregistered_help, unregistered_help),\
+      \ runs = CASE WHEN ? THEN excluded.runs ELSE push_devices.runs END,\
+      \ activities = CASE WHEN ? THEN excluded.activities ELSE push_devices.activities END,\
+      \ unregistered_runs = CASE WHEN ? THEN excluded.unregistered_runs ELSE push_devices.unregistered_runs END,\
+      \ unregistered_activities = CASE WHEN ? THEN excluded.unregistered_activities ELSE push_devices.unregistered_activities END"
       -- in the columns' order: the registered four, help, going, then the
       -- unregistered four and their help (arriving is the 0 in the VALUES
       -- above). An older app says nothing of the unregistered help: null,
@@ -78,7 +84,11 @@ register c who reg cs now = do
         , toField (asFlag registered.fGoing) ]
           <> map (toField . asFlag) [ unregistered.fGoing, unregistered.fStarted
                                     , unregistered.fEnded, unregistered.fMessages ]
-          <> [ toField (if unregisteredHelp then Just (asFlag unregistered.fHelp) else Nothing) ] )
+          <> [ toField (if unregisteredHelp then Just (asFlag unregistered.fHelp) else Nothing) ]
+          -- which runs (dwp #116): a new device not saying is on the
+          -- default; an update not saying keeps what it had
+          <> runsFields runs <> runsFields unregisteredRuns
+          <> map (toField . isJust) [runs, runs, unregisteredRuns, unregisteredRuns] )
   execute c "DELETE FROM push_asks WHERE day < ?" [toField (dayText (hstDay (utcTime now)))]
   devices <- group c who
   for_ cs (change devices)
@@ -95,6 +105,12 @@ register c who reg cs now = do
         [toField who, toField a.rider, toField m, toField day, toField (lookup m [(col "minutes" r, col "fired" r) | r <- used] :: Maybe Text)]
       where
         day = dayText <$> a.day
+
+-- | The two columns a crew's runs are kept in, the default when unsaid.
+runsFields :: Maybe Runs -> [SQLData]
+runsFields rs = [toField (runsText r), toField (activitiesJson r)]
+  where
+    r = fromMaybe downwindRuns rs
 
 -- | What a group asks, a rider at a time.
 asksOf :: Conn -> [Device] -> IO [Ask]
@@ -412,6 +428,8 @@ pushDevices c now = do
         { device = col "device" r
         , target = Target {platform, app = col "app" r, token = col "token" r}
         , registered = flagsOf "going" "started" "ended" "messages" (col "help" r) r
+        , registeredRuns = runsOf (col "runs" r) (col "activities" r)
+        , unregisteredRuns = runsOf (col "unregistered_runs" r) (col "unregistered_activities" r)
           -- null: an older app said only help, which speaks for both
         , unregistered = flagsOf "unregistered_going" "unregistered_started" "unregistered_ended" "unregistered_messages"
                                  (fromMaybe (col "help" r) (col "unregistered_help" r)) r

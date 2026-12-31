@@ -34,7 +34,7 @@ module Push.Notice
   , fixed
   ) where
 
-import           API.Crews            (Flags (..), Member (..), covered)
+import           API.Crews            (Flags (..), Member (..), Runs, counts, covered)
 import           API.Events           (runDay, runSpot)
 import           API.Exports          (ExportRow (..), ExportState (..))
 import           API.Live             (Destination (..), LivePoint (..),
@@ -134,6 +134,9 @@ data PushDevice = PushDevice
   , target       :: Target
   , registered   :: Flags
   , unregistered :: Flags
+    -- | Which runs each of those two hears about (dwp #116).
+  , registeredRuns   :: Runs
+  , unregisteredRuns :: Runs
   , own          :: Maybe Rider
   , asks         :: [AskRow]
   , crews        :: [Member]
@@ -175,9 +178,11 @@ wants n d
     -- What the crews that cover this rider say, joined. A crew can add; it can
     -- never take away, and a rider in no crew folds to Ignore, so it is just
     -- whichever of the two that covers everyone speaks for them.
-    heard = (says n.about everyone <> crew) == Notify
-    everyone = if unknown then d.unregistered else d.registered
-    crew = foldr (<>) Ignore [says n.about m.flags | m <- d.crews, covered rider m]
+    heard = (hear everyone <> crew) == Notify
+    everyone = if unknown then (d.unregistered, d.unregisteredRuns) else (d.registered, d.registeredRuns)
+    crew = foldr (<>) Ignore [hear (m.flags, m.runs) | m <- d.crews, covered rider m]
+    -- a crew says nothing of a run it doesn't hear about (dwp #116)
+    hear (fs, rs) = if taken rs n.about then says n.about fs else Ignore
     -- dwp #249: the message this device is already given with its next batch.
     -- "Live.Feed" 'crewFor' says which senders those are, down to the same
     -- crew-mates 'mates' picks out, so holding one here holds a duplicate.
@@ -205,6 +210,20 @@ says about fs = case about of
   Plan _      -> fs.fGoing
   Heading {}  -> Ignore
   Arriving {} -> Ignore
+
+-- | Whether a crew that hears about these runs hears this (dwp #116). A call
+-- for help, and the message after one, always; a plan says no activity, and
+-- an arriving is answered by an ask: those too. The rest go by the run.
+taken :: Runs -> About -> Bool
+taken rs = \case
+  Started s -> run s
+  Ended s _ -> run s
+  Said s m after -> m.urgent || after || run s
+  Heading s -> run s
+  Arriving {} -> True
+  Plan _ -> True
+  where
+    run s = counts rs s.downwind s.activity
 
 -- | The test run a notice is about, if it is one.
 tested :: About -> Maybe Session

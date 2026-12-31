@@ -787,6 +787,8 @@ CREATE TABLE crew_members(
   ended VARCHAR,   -- ignore | notify: a run finishing, or going quiet
   messages VARCHAR,-- ignore | notify: quick messages from a rider in the crew
   help VARCHAR,    -- ignore | notify: a rider in the crew asking for help (Need help); notify unless turned off
+  runs VARCHAR,    -- downwind | all: which of the crew's runs that rider hears about (dwp #116)
+  activities VARCHAR[], -- the activities (activities.slug) they hear about; null: any
   PRIMARY KEY(crew, rider)
 );
 
@@ -872,6 +874,7 @@ CREATE TABLE live_sessions(
   escort_label VARCHAR,
   escort_for VARCHAR[],    -- the riders it escorts
   downwind BOOLEAN,        -- what the app said the run is; null: it didn't say (taken as a downwind)
+  activity VARCHAR,        -- the activity the app said the run is (activities.slug, dwp #116); null: it didn't say
   changed TIMESTAMPTZ,     -- dwp-api's last write of it; the sync pages by it
   emoji VARCHAR,           -- the rider's map emoji, as the app sent it
   stopped TIMESTAMPTZ      -- when an admin ended it (bot !end, !ban): more from it was refused (dwp #199)
@@ -999,7 +1002,11 @@ CREATE TABLE push_devices(
   unregistered_started BOOLEAN,
   unregistered_ended BOOLEAN,
   unregistered_messages BOOLEAN,
-  unregistered_help BOOLEAN -- Need help from unregistered riders; null: as help (set by an older app)
+  unregistered_help BOOLEAN, -- Need help from unregistered riders; null: as help (set by an older app)
+  runs VARCHAR,            -- downwind | all, for "any registered user" (dwp #116)
+  activities VARCHAR[],    -- null: any
+  unregistered_runs VARCHAR,
+  unregistered_activities VARCHAR[]
 );
 CREATE TABLE push_asks(
   device VARCHAR,

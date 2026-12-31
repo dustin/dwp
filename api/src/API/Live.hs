@@ -264,6 +264,7 @@ data LiveBatch = LiveBatch
   , near     :: Maybe Timestamp -- ^ the riders around me, points after this
   , alive    :: Maybe Alive -- ^ recording, but no new fix
   , downwind :: Maybe Bool -- ^ whether the run is a downwind (dwp #92); unsaid: as before
+  , activity :: Maybe Text -- ^ the run's activity slug (dwp #116); unsaid: as before
   , route    :: Setting RouteNow -- ^ the picked route's guidance (dwp #170); null: none picked now
     -- | Another device of the same rider recording the same run (the phone,
     -- beside its watch: dwp #149): its points go into the session only
@@ -292,7 +293,7 @@ instance ToJSON Replay where
 -- worse than a field missing from one batch. So a point out of range is
 -- left out (a heart rate or speed out of range is just not said); a
 -- message is fitted to one line of 'maxText' ('messagesOf'); gear, a
--- destination, a route, @alive@, @near@ or @downwind@ that can't be read
+-- destination, a route, @alive@, @near@, @downwind@ or @activity@ that can't be read
 -- says nothing; an escort's messages, gear and route, and a rider's
 -- hints, are left out.
 parseLive :: Timestamp -> Device -> Object -> Check LiveBatch
@@ -311,6 +312,7 @@ parseLive now who o = do
     , pins = take maxPins (mapMaybe (taken . pin now) (listOf "pins"))
     , ended = isTrue (field "ended" o), near, alive = field "alive" o >>= aliveOf now
     , downwind = field "downwind" o >>= asBool
+    , activity = field "activity" o >>= asText >>= keep (\a -> not (T.null a) && T.length a <= 40)
     , route = if isJust escort then Unsaid else routeOf o
     , filler = isTrue (field "filler" o), test = isTrue (field "test" o) }
   where

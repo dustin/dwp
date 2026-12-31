@@ -118,7 +118,7 @@ spec = do
     db <- openDb ":memory:"
     reading db migrate
     columns db "crews" `shouldReturn` ["id", "name"]
-    columns db "crew_members" `shouldReturn` ["crew", "rider", "going", "started", "ended", "messages", "help"]
+    columns db "crew_members" `shouldReturn` ["crew", "rider", "going", "started", "ended", "messages", "help", "runs", "activities"]
 
   it "gives help to every crew membership, but keeps it off for a rider who had it off everywhere" do
     db <- openDb ":memory:"
@@ -130,6 +130,14 @@ spec = do
     reading db migrate
     column db "crew_members" "help" `shouldReturn` (["notify", "notify", "notify"] :: [Text])
 
+  -- dwp #116 (Dustin 2026-12-30): the crews there were hear about downwinds only
+  it "has every crew membership there was hear about downwinds of any kind" do
+    db <- openDb ":memory:"
+    reading db (`script` oldCrews)
+    reading db migrate
+    column db "crew_members" "runs" `shouldReturn` (["downwind", "downwind", "downwind"] :: [Text])
+    column db "push_devices" "runs" `shouldReturn` (replicate 4 "downwind" :: [Text])
+
   it "drops the riders, the replays and the guests a device used to have, and keeps the rows" do
     db <- openDb ":memory:"
     reading db (`script` oldPush)
@@ -138,7 +146,7 @@ spec = do
       [ "device", "platform", "app", "token", "started", "ended", "updated"
       , "messages", "help", "arriving", "going"
       , "unregistered_going", "unregistered_started", "unregistered_ended", "unregistered_messages"
-      , "unregistered_help" ]
+      , "unregistered_help", "runs", "activities", "unregistered_runs", "unregistered_activities" ]
     column db "push_devices" "token" `shouldReturn` (["tok"] :: [Text])
 
   it "is a no-op on a file that is already up to date" do
