@@ -22,6 +22,7 @@ import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.GearPicks
 import pro.downwind.wear.feed.HabitPick
 import pro.downwind.wear.feed.MapEmoji
+import pro.downwind.wear.feed.QuickMessage
 import pro.downwind.wear.feed.RiderHue
 import pro.downwind.wear.feed.RunHabits
 import pro.downwind.wear.feed.RunScreen
@@ -66,6 +67,9 @@ object RunPrefs {
     private val crewState = MutableStateFlow<Set<String>>(emptySet())
     /** Everyone in a real crew the rider is in, lowercased: for the Crew badge on an escort shared by one of them. The phone's, sent to the watch. */
     val crewRiders: StateFlow<Set<String>> = crewState.asStateFlow()
+    private val quickState = MutableStateFlow(QuickMessage.STARTING)
+    /** The rider's quick messages (#64): edited on the phone (You › Messages), sent to the watch with the run screen. */
+    val quickMessages: StateFlow<List<QuickMessage>> = quickState.asStateFlow()
     private var fetched = 0L
     private var fetchedFor: String? = null
 
@@ -92,6 +96,8 @@ object RunPrefs {
             ?.let { runCatching { recJson.decodeFromString(GearList.serializer(), it) }.getOrNull() }
             ?: GearList.fromGear(state.value)
         crewState.value = prefs.getStringSet("crew-riders", null)?.toSet() ?: emptySet()
+        quickState.value = prefs.getString("quick-messages", null)
+            ?.let { runCatching { recJson.decodeFromString(QUICK, it) }.getOrNull() } ?: QuickMessage.STARTING
         choiceState.value = prefs.getString("activity", null)
             ?.let { runCatching { recJson.decodeFromString(ActivityChoice.serializer(), it) }.getOrNull() } ?: ActivityChoice()
     }
@@ -146,6 +152,20 @@ object RunPrefs {
     }
 
     private val COLORS = MapSerializer(String.serializer(), String.serializer())
+    private val QUICK = ListSerializer(QuickMessage.serializer())
+
+    /** The quick messages (the phone's editor, or the phone's list on the watch). */
+    fun setQuickMessages(list: List<QuickMessage>) {
+        if (list == quickState.value) return
+        quickState.value = list
+        prefs.edit().putString("quick-messages", recJson.encodeToString(QUICK, list)).apply()
+        onChange?.invoke()
+    }
+
+    fun quickMessagesJson(): String = recJson.encodeToString(QUICK, quickState.value)
+
+    /** A list from the phone, as JSON: null if it doesn't read. */
+    fun readQuickMessages(j: String): List<QuickMessage>? = runCatching { recJson.decodeFromString(QUICK, j) }.getOrNull()
 
     /** All the rider colors (from the phone). */
     fun setRiderColors(m: Map<String, String>) {

@@ -366,7 +366,9 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     // Near or off the route, or just back (#163), or an escort's place (#160): a page above the run pages, turned to when it comes up.
     val guide = GuideScreen.pick(rec.route, near.place, now)
     val jump = guide?.jump
-    val messages = QuickMessage.STARTING.filter { QuickMessage.clean(it.text).isNotEmpty() } // the phone's editor: #64
+    val quick by RunPrefs.quickMessages.collectAsState() // the phone's list (You › Messages), else the starting one
+    // the everyday ones, then Need help (StackPage.list puts it on top); one with no words is left out
+    val messages = remember(quick) { quick.filter { QuickMessage.clean(it.text).isNotEmpty() } }
     val stack = remember(messages, guide != null, pages) { StackPage.list(messages, guide != null, pages) }
     // Stop on the left, the stack on the right (Stop needs the screen unlocked).
     val pager = rememberPagerState(initialPage = 1) { 2 }
@@ -435,7 +437,6 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         }
     }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(pager.currentPage) { if (pager.currentPage == 1) runCatching { focus.requestFocus() } }
 
     val lead = h?.spot?.let { feeds[it]?.lead }
     val (windTop, windEnd) = WindEnds.winds(h?.spot, h?.spot?.let { feeds[it] }, rec.firstFix?.let { it.lat to it.lon },
@@ -455,6 +456,15 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         hint = near.let { Nearby.hint(now) },
         pins = rec.dropped,
     )
+    // A full-screen message or the land ask is over the pages: the crown is its, not theirs, so a turn answers it
+    // rather than turning pages underneath (#252, as on the Apple Watch). The pages take the crown back once it's gone.
+    val covered = rec.landAsk != null || n.hint?.full == true
+    LaunchedEffect(pager.currentPage, covered) {
+        if (pager.currentPage == 1 && !covered) {
+            delay(250) // after the message's own focus has let go
+            runCatching { focus.requestFocus() }
+        }
+    }
     // Only while the page on screen has the radar or a Near field, or is Who's out, with the screen on, is anyone asked about riders nearby.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val life by lifecycle.currentStateFlow.collectAsState()
@@ -538,7 +548,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
                         }
                         true
                     }
-                    .focusRequester(focus).focusable(),
+                    .focusRequester(focus).focusable(!covered),
             ) {
                 when (val p = at) {
                     is StackPage.Help -> HelpPage(p.q, locked, stem, if (spinning) (spin / SPIN_PX).coerceIn(0.001f, 1f) else 0f, now - lastTurn >= STILL_S, now)

@@ -171,7 +171,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
               openCourses: () -> Unit, linkBrowser: (String) -> Unit = {},
               openRun: (String) -> Unit = {}, openCalendar: () -> Unit = {}, openAchievements: () -> Unit = {},
               openEquipment: () -> Unit = {}, openVersus: () -> Unit = {}, editEmoji: () -> Unit = {},
-              openUploads: () -> Unit = {}, openEdits: () -> Unit = {}, openAdmin: () -> Unit = {}) {
+              openUploads: () -> Unit = {}, openEdits: () -> Unit = {}, openAdmin: () -> Unit = {}, editMessages: () -> Unit = {}) {
     val context = LocalContext.current
     val runs = Runs.get(context)
     val log by runs.log.collectAsState()
@@ -282,6 +282,11 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
                     "Map emoji", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
                     modifier = Modifier.fillMaxWidth().clickable { editEmoji() }.padding(vertical = 4.dp),
                 )
+                Text(
+                    "Messages", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
+                    modifier = Modifier.fillMaxWidth().clickable { editMessages() }.padding(vertical = 4.dp),
+                )
+                Text("What you can send your crews from a run, on the watch or here.", color = Secondary, fontSize = 12.sp)
             }
         }
         item { Panel { LiveAlertsCard(openCrews) } }

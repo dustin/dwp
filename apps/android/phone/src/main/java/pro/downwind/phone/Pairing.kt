@@ -37,8 +37,8 @@ import pro.downwind.wear.record.RunPrefs
  *   leaves live to the watch and holds its own copy back until the
  *   watch's run arrives (Uploads.accept).
  * - Each run the watch records: into the uploads list (same id).
- * - The gear and the run screen, from here to the watch, whenever either
- *   changes (the latest wins), and whether live run alerts are on.
+ * - The gear, the run screen and the quick messages, from here to the watch,
+ *   whenever one changes (the latest wins), and whether live run alerts are on.
  * - Live run alerts, as messages to a watch that shows them (LiveAlerts).
  */
 @SuppressLint("StaticFieldLeak") // the application context only
@@ -136,6 +136,8 @@ object Pairing {
                 req.dataMap.putString("screen", recJson.encodeToString(RunScreen.serializer(), RunPrefs.screen.value))
                 req.dataMap.putString("riderColors", RunPrefs.riderColorsJson())
                 req.dataMap.putString("mapEmoji", RunPrefs.mapEmoji.value ?: "")
+                // The quick messages for the watch's message pages (#64).
+                req.dataMap.putString("messages", RunPrefs.quickMessagesJson())
                 // Who's in the rider's crews, for the Crew badge (the watch has no crew list of its own).
                 req.dataMap.putStringArray("crewRiders", RunPrefs.crewRiders.value.sorted().toTypedArray())
                 // Live run alerts are on: the watch asks to show notifications (LiveAlerts).

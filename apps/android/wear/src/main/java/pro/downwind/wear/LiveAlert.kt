@@ -21,6 +21,7 @@ import kotlinx.serialization.json.jsonPrimitive
 object LiveAlert {
     const val ALERT = "/dwp/alert"
     private const val CHANNEL = "live"
+    private const val HELP_CHANNEL = "help"
 
     private fun prefs(c: Context) = c.getSharedPreferences("liveAlerts", Context.MODE_PRIVATE)
 
@@ -41,15 +42,19 @@ object LiveAlert {
         val session = s("session") ?: return
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Live runs", NotificationManager.IMPORTANCE_HIGH))
-        val n = Notification.Builder(c, CHANNEL)
+        nm.createNotificationChannel(NotificationChannel(HELP_CHANNEL, "Help requests", NotificationManager.IMPORTANCE_HIGH))
+        // A quick message from the run (#64): Need help on its own channel, as on the phone.
+        val message = s("kind") == "message"
+        val urgent = message && s("urgent") == "1"
+        val n = Notification.Builder(c, if (urgent) HELP_CHANNEL else CHANNEL)
             .setSmallIcon(R.drawable.ic_wind)
             .setContentTitle(s("title") ?: s("rider") ?: "Live run")
             .setContentText(s("body") ?: "")
             .setContentIntent(Pages.tap(c, Pages.OUT))
             .setAutoCancel(true)
-            .setCategory(Notification.CATEGORY_SOCIAL)
+            .setCategory(if (urgent) Notification.CATEGORY_ALARM else if (message) Notification.CATEGORY_MESSAGE else Notification.CATEGORY_SOCIAL)
             .build()
-        // One per run: the finish replaces the start.
-        runCatching { nm.notify(session, 1, n) }
+        // One per run (the finish replaces the start), and one for its messages.
+        runCatching { nm.notify(if (message) "$session-message" else session, 1, n) }
     }
 }

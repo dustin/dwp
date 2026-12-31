@@ -67,6 +67,8 @@ object LiveAlerts {
     private val API = AppApi.app("push")
     private const val RIDERS = "https://d2qwe1xndvncw9.cloudfront.net/runs/riders.csv"
     const val CHANNEL = "live"
+    /** Need help (#64): its own channel, so it can be let through Do Not Disturb without the rest. */
+    const val HELP_CHANNEL = "help"
     /** What the crew requests log as, in logcat. */
     private const val TAG = "LiveAlerts"
     const val EXTRA_RIDER = "liveRider"
@@ -297,6 +299,11 @@ object LiveAlerts {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Live runs", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "When someone starts or finishes a live run"
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(HELP_CHANNEL, "Help requests", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "When someone on the water asks for help"
             },
         )
     }
@@ -535,17 +542,22 @@ object LiveAlerts {
         val open = Intent(c, MainActivity::class.java)
             .apply { if (!plan) putExtra(EXTRA_RIDER, rider) }
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val n = Notification.Builder(c, CHANNEL)
+        // A quick message from the run (#64): Need help on its own channel.
+        val message = data["kind"] == "message"
+        val urgent = message && data["urgent"] == "1"
+        val n = Notification.Builder(c, if (urgent) HELP_CHANNEL else CHANNEL)
             .setSmallIcon(R.drawable.ic_wind)
             .setContentTitle(data["title"] ?: rider)
             .setContentText(data["body"] ?: "")
+            .setStyle(Notification.BigTextStyle().bigText(data["body"] ?: ""))
             .setContentIntent(PendingIntent.getActivity(c, session.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setAutoCancel(true)
-            .setCategory(Notification.CATEGORY_SOCIAL)
+            .setCategory(if (urgent) Notification.CATEGORY_ALARM else if (message) Notification.CATEGORY_MESSAGE else Notification.CATEGORY_SOCIAL)
             .setLocalOnly(onWatch)
             .build()
-        // One notification per run: the finish replaces the start.
-        runCatching { c.getSystemService(NotificationManager::class.java).notify(session, 1, n) }
+        // One notification per run (the finish replaces the start), and one for its messages
+        // (the next replaces the last, as on iPhone), so a message doesn't hide the run's start.
+        runCatching { c.getSystemService(NotificationManager::class.java).notify(if (message) "$session-message" else session, 1, n) }
     }
 
     /** Send the alert to each connected watch that said it shows alerts. True if any took it. */

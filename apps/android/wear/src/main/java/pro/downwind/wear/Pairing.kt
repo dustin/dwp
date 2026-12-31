@@ -37,8 +37,8 @@ import java.io.File
  *   for it and the watch follows the phone's link; and whether it's
  *   recording (session, live, since), so the phone recording the same run
  *   leaves live to the watch and holds its own copy back.
- * - /dwp/phone (phone → watch): the rider's gear and the run screen setup,
- *   and whether live run alerts are on (LiveAlert).
+ * - /dwp/phone (phone → watch): the rider's gear, the run screen setup and
+ *   quick messages, and whether live run alerts are on (LiveAlert).
  * - /dwp/alert (phone → watch, a message): one live run alert to show.
  * - /dwp/run/<id> (watch → phone): each recorded run's GPX. The phone lists
  *   it with its uploads and sends it too if the server doesn't have it
@@ -124,6 +124,8 @@ object Pairing {
             runCatching { recJson.decodeFromString(MapSerializer(String.serializer(), String.serializer()), j) }.getOrNull()
         }?.let { RunPrefs.setRiderColors(it) }
         m.getString("mapEmoji")?.let { RunPrefs.setMapEmoji(it.ifEmpty { null }) }
+        // The rider's quick messages (#64); an empty list is passed over.
+        m.getString("messages")?.let { RunPrefs.readQuickMessages(it) }?.takeIf { it.isNotEmpty() }?.let { RunPrefs.setQuickMessages(it) }
     }
 }
 

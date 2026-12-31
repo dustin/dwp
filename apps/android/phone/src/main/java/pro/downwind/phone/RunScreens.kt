@@ -585,10 +585,16 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
                 }
             }
         }
+        // Quick messages to the rider's crews (#64), Need help among them.
+        var messaging by remember { mutableStateOf(false) }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalButton(onClick = outNow, modifier = Modifier.weight(1f).height(56.dp)) { Text("Out now", fontSize = 17.sp) }
+            // three across: narrow padding so the words fit
+            val pad = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)
+            FilledTonalButton(onClick = outNow, modifier = Modifier.weight(1f).height(56.dp), contentPadding = pad) { Text("Out now", fontSize = 16.sp, maxLines = 1) }
+            FilledTonalButton(onClick = { messaging = true }, modifier = Modifier.weight(1f).height(56.dp), contentPadding = pad) { Text("Message", fontSize = 16.sp, maxLines = 1) }
             HoldToStop(Modifier.weight(1f)) { Recorder.stop() }
         }
+        if (messaging) QuickMessagesSheet { messaging = false }
     }
 }
 
@@ -714,7 +720,7 @@ private fun HoldToStop(modifier: Modifier, action: () -> Unit) {
         },
     ) {
         Box(Modifier.fillMaxHeight().width(maxWidth * progress.value).background(BadColor))
-        Text("Hold to stop", fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
+        Text("Hold to stop", fontSize = 16.sp, maxLines = 1, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
     }
 }
 

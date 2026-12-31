@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import pro.downwind.wear.feed.QuickMessage
 import pro.downwind.wear.record.LiveSender
+import pro.downwind.wear.record.Nearby
 import pro.downwind.wear.record.Recorder
 import java.util.Calendar
 
@@ -53,7 +54,8 @@ import java.util.Calendar
 // page, the run pages, Who's out under the radar. While recording the app
 // locks its own screen (RunView): taps do nothing, the crown still works.
 // Sending:
-// - A spare stem button, where the watch has one: sends the message on
+// - A spare stem button, where the watch has one: puts away a full-screen
+//   message that is up (#250); otherwise sends the message on
 //   screen with 5 s Undo (press again to undo); on Need help the first
 //   press arms it and a second within 4 s sends.
 // - Unlocked: a big Send button (Need help: hold 3 s).
@@ -104,6 +106,14 @@ object RunMessages {
     fun press(): Boolean {
         if (queuedState.value != null) {
             cancel() // a second press while it waits is Undo
+            return true
+        }
+        // A full-screen message is over the pages: the press puts it away, like a tap or the crown, rather than
+        // sending or pinning from a page the rider can't see (#250, as on the Apple Watch).
+        val hint = Nearby.hint(System.currentTimeMillis() / 1000.0)
+        if (Recorder.ui.value.landAsk == null && hint != null && hint.full) {
+            Nearby.dismissHint(hint.hint.id)
+            buzz(longArrayOf(0, 15))
             return true
         }
         when (val s = showing) {

@@ -808,7 +808,7 @@ data class QuickMessage(
         /** dwp-api's limit on a message's text. */
         const val MAX_LENGTH = 40
 
-        /** The list a new install starts with (the phone's editor comes with #64). */
+        /** The list a new install starts with, until the rider edits it on the phone (RunPrefs.quickMessages). */
         val STARTING = listOf(
             QuickMessage("a-while", "Going to be a while", emoji = "⏳", color = "blue"),
             QuickMessage("ok", "I'm OK", emoji = "👍", color = "green"),
