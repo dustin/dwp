@@ -53,6 +53,8 @@ public struct SiteFiles: Sendable {
         public static func summary(_ rider: String) -> String { list(rider, "summary.json") }
         public static func track(_ rider: String, _ id: String) -> String { "rider=\(rider)/dwid=\(id)/data.csv" }
         public static func runJSON(_ rider: String, _ id: String) -> String { "rider=\(rider)/dwid=\(id)/run.json" }
+        /// A run's ocean current minutes (dwp #241); only runs off Kīhei and the north shore have one.
+        public static func current(_ rider: String, _ id: String) -> String { "rider=\(rider)/dwid=\(id)/current.csv" }
     }
 
     public struct Copy: Sendable {

@@ -39,6 +39,8 @@ class SiteFiles(private val cacheDir: File?, private val base: String = BASE) {
         fun summary(rider: String) = list(rider, "summary.json")
         fun track(rider: String, id: String) = "rider=$rider/dwid=$id/data.csv"
         fun runJson(rider: String, id: String) = "rider=$rider/dwid=$id/run.json"
+        /** A run's ocean current minutes (dwp #241); only runs off Kīhei and the north shore have one. */
+        fun current(rider: String, id: String) = "rider=$rider/dwid=$id/current.csv"
     }
 
     /** A file's text and when it was last fetched (or confirmed unchanged), epoch ms. */

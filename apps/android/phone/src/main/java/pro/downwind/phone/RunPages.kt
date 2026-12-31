@@ -90,6 +90,7 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import pro.downwind.wear.feed.Compass
 import pro.downwind.wear.feed.RodeWith
 import pro.downwind.wear.feed.RunBuoy
+import pro.downwind.wear.feed.RunCurrent
 import pro.downwind.wear.feed.RunBuoys
 import pro.downwind.wear.feed.RunDetail
 import pro.downwind.wear.feed.RunFacet
@@ -407,6 +408,21 @@ private fun rememberRunData(rider: String?, id: String): Pair<RunData?, Boolean>
     return data to loading
 }
 
+/** A run's ocean current (dwp #241), cached like the run's files; null for runs it doesn't cover. */
+@Composable
+private fun rememberRunCurrent(rider: String?, id: String): RunCurrent? {
+    val context = LocalContext.current
+    var current by remember(id) { mutableStateOf<RunCurrent?>(null) }
+    LaunchedEffect(rider, id) {
+        val r = rider ?: return@LaunchedEffect
+        val f = RiderRuns.files(context)
+        val path = SiteFiles.current(r, id)
+        withContext(Dispatchers.Default) { f.cached(path)?.let { RunCurrent.fromCsv(it.text) } }?.let { current = it }
+        f.refresh(path)?.let { c -> current = withContext(Dispatchers.Default) { RunCurrent.fromCsv(c.text) } }
+    }
+    return current
+}
+
 /** A run's wind station readings for its day, cached like the run's files (empty where there's no station). */
 @Composable
 private fun rememberWind(run: RunSummary): List<WindReading> {
@@ -445,6 +461,7 @@ fun RunPageScreen(
         return
     }
     val (data, loading) = rememberRunData(st.rider, id)
+    val current = rememberRunCurrent(st.rider, id)
     val track = data?.track ?: emptyList()
     val detail = data?.detail
     val show = detail?.show ?: RunDetail.Show(run.foil != null, run.downwind, run.foil != null && run.downwind)
@@ -528,9 +545,10 @@ fun RunPageScreen(
                 if (run.hasTrack || !detail?.pins.isNullOrEmpty()) PinsSection(run, detail?.pins ?: emptyList(), track)
                 val wind = RunText.wind(run)
                 val buoy = st.buoys[run.id]
-                if (wind != null || buoy != null) {
+                if (wind != null || buoy != null || current != null) {
                     SectionHeading("Conditions")
                     wind?.let { Fact(if (run.region == "Kihei") "Wind (Kīhei)" else "Wind", it) }
+                    current?.let { Fact("Current", it.text) }
                     buoy?.let { Fact("Pauwela buoy", String.format(Locale.US, "%s %.0f s %s", Units.current.height(it.heightFt), it.periodSec, Compass.name(it.direction.roundToInt()))) }
                 }
                 val riders by OtherRiders.riders.collectAsState()

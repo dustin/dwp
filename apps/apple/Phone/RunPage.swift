@@ -17,6 +17,8 @@ struct RunPageView: View {
     let id: String
     @State private var track: [TrackPoint] = []
     @State private var detail: RunDetail?
+    /// The ocean current along the run (dwp #241), for Conditions; nil for runs it doesn't cover.
+    @State private var current: RunCurrent?
     @State private var loading = true
     @State private var scrub: Double?
     @State private var fullMap = false
@@ -190,9 +192,10 @@ struct RunPageView: View {
     private func conditions(_ run: RunSummary) -> some View {
         let wind = RunText.wind(run)
         let buoy = store.buoys[run.id]
-        if wind != nil || buoy != nil {
+        if wind != nil || buoy != nil || current != nil {
             Heading("Conditions")
             if let wind { Fact(label: run.region == "Kihei" ? "Wind (Kīhei)" : "Wind", value: wind) }
+            if let current { Fact(label: "Current", value: current.text) }
             if let b = buoy {
                 Fact(label: "Pauwela buoy", value: String(format: "%.1f ft %.0f s %@", b.heightFt, b.periodSec, Compass.name(Int(b.direction.rounded()))))
             }
@@ -262,6 +265,15 @@ struct RunPageView: View {
         if let t = fresh.0 { track = t }
         if let d = fresh.1 { detail = d }
         loading = false
+        // The ocean current last: only Conditions shows it, and most runs have none.
+        let currentPath = SiteFiles.Path.current(rider, id)
+        let cur = await Task.detached(priority: .utility) {
+            files.cached(currentPath).flatMap { RunCurrent.from(csv: String(decoding: $0.data, as: UTF8.self)) }
+        }.value
+        if let cur { current = cur }
+        if let c = await files.refresh(currentPath) {
+            current = RunCurrent.from(csv: String(decoding: c.data, as: UTF8.self))
+        }
     }
 
     private var linkedRider: String? {
