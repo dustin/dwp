@@ -106,7 +106,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   PushSwitch off now -> writing db \c -> Push.pushSwitch c off now
   IsAdmin who -> reading db \c -> Admin.isAdmin c who
   UnitsOf who -> reading db \c -> Units.unitsOf c who
-  SetUnits who u at -> transaction db \c -> Units.setUnits c who u at
+  SetUnits who u at -> writing db \c -> Units.setUnits c who u at
   Admins -> reading db Admin.admins
   ChangeAdmin rider on by at -> transaction db \c -> Admin.setAdmin c rider on by at
   LogAdmin by device op args why at -> writing db \c -> Admin.logAdmin c by device op args why at
