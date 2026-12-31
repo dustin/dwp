@@ -154,7 +154,7 @@ spec = do
       s <- get w "/public/live?riders=nobody,other"
       at ["riders"] (jsonBody s) `shouldBe` Just (toJSONList [])
       s2 <- get w "/public/live"
-      at ["riders", "0", "rider"] (jsonBody s2) `shouldBe` Just (String "quiet-mahi")
+      at ["riders", "0", "rider"] (jsonBody s2) `shouldBe` Just (String "quiet-mahi-590")
       at ["riders", "0", "state"] (jsonBody s2) `shouldBe` Just (String "live")
       at ["riders", "0", "message", "text"] (jsonBody s2) `shouldBe` Just (String "Going to be a while")
       at ["riders", "0", "points", "0", "1"] (jsonBody s2) `shouldBe` Just (Number 20.9)

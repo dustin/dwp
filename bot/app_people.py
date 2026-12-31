@@ -38,7 +38,7 @@ device to a rider, hiding one from the public counts.
 What an admin does in the apps is posted here as "<rider> (app): ...";
 a link from the app is done here (admin_text, Requests.app_link).
 
-<who> is a rider or a guest's name as the live map shows it (flying-ray).
+<who> is a rider or a guest's name as the live map shows it (flying-ray-417).
 
 <device> is 4 or more characters of the hash !people shows.
 

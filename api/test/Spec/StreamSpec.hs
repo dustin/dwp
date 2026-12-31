@@ -26,14 +26,14 @@ spec = do
       _ <- signedPost w secretA "/app/live"
         [ ("session", "s1-00000000"), ("started", "2026-12-01T09:50:00-10:00")
         , ("points", toJSONList [object ["t" .= (t - 60), "lat" .= (20.9 :: Double), "lon" .= (-156.2 :: Double)]]) ]
-      r <- get w "/public/live/stream?riders=quiet-mahi"
+      r <- get w "/public/live/stream?riders=quiet-mahi-590"
       code r `shouldBe` 200
       lookup "Content-Type" (simpleHeaders r) `shouldBe` Just "text/event-stream"
       lookup "Access-Control-Allow-Origin" (simpleHeaders r) `shouldBe` Just "*"
       (retry, snap) <- pure (events (LBS.toStrict (simpleBody r)))
       retry `shouldBe` "retry: 3000\n\n"
       (at ["seq"] =<< snap) `shouldBe` Just (Number 1)
-      (at ["riders", "0", "rider"] =<< snap) `shouldBe` Just (String "quiet-mahi")
+      (at ["riders", "0", "rider"] =<< snap) `shouldBe` Just (String "quiet-mahi-590")
 
     it "says it's busy when the streams are all taken" do
       w <- newWorld

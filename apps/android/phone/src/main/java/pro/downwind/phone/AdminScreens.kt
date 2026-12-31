@@ -497,7 +497,7 @@ fun AdminBansScreen() {
         item {
             AdminPanel {
                 OutlinedTextField(name, { name = it.take(40) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Rider, or a guest's name (flying-ray)") })
+                    placeholder = { Text("Rider, or a guest's name (flying-ray-417)") })
                 TextButton({ banning = name.trim().lowercase() }, enabled = name.isNotBlank()) {
                     Text("Ban from live sharing…", color = if (name.isNotBlank()) Color(0xFFFF6961) else Secondary)
                 }

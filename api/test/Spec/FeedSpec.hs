@@ -178,13 +178,35 @@ spec = do
 
   it "refuses a banned rider's batches until the ban is over" do
     given (run [(walter, sec 1010, batch "s1" [1010] False [])]) \(f, _) -> do
-      given (ban walter (sec 1610) (sec 1010) f) \(sids, _, f') -> do
-        sids `shouldBe` ["s1"]
+      given (ban walter (sec 1610) (sec 1010) f) \(banned, sids, _, f') -> do
+        (banned, sids) `shouldBe` ([ByRider walter], ["s1"])
         fmap (const ()) (apply walter Nothing (sec 1020) (batch "s2" [1020] False []) f') `shouldBe` Left (Refusal "live sharing is off for 10 more min")
         fmap (const ()) (apply dustin Nothing (sec 1020) (batch "s3" [1020] False []) f') `shouldBe` Right ()
         fmap (const ()) (apply walter Nothing (sec 1611) (batch "s2" [1611] False []) f') `shouldBe` Right ()
-        fmap (const ()) (apply walter Nothing (sec 1020) (batch "s2" [1020] False []) (unban walter f')) `shouldBe` Right ()
+        fmap (const ()) (apply walter Nothing (sec 1020) (batch "s2" [1020] False []) (snd (unban walter f'))) `shouldBe` Right ()
         (prune (sec 1611) f').bans `shouldBe` M.empty
+
+  it "tells guests that share a name apart by their devices (dwp #201)" do
+    guestName guestB `shouldBe` guest
+    -- a guest's new escort leaves the other guest's alone
+    given (run [ (guest, sec 1010, batchOf "e1" guestA [pointAt 1010 20.9] noExtras (Just boat) False [])
+               , (guest, sec 1100, batchOf "e2" guestB [pointAt 1100 20.9] noExtras (Just boat) False []) ]) \(f, es) -> do
+      es `shouldBe` [[Started], [Started]]
+      map (.session) (snapshot Nothing (PointsAfter (sec 0)) (sec 1100) f).escorts `shouldBe` ["e2", "e1"]
+    -- a ban by the name is for the device seen live as it, not the other
+    given (run [(guest, sec 1010, batchOf "s1" guestA [pointAt 1010 20.9] noExtras Nothing False [])]) \(f, _) ->
+      given (ban guest (sec 1610) (sec 1010) f) \(banned, sids, _, f') -> do
+        (banned, sids) `shouldBe` ([ByDevice guestA], ["s1"])
+        fmap (const ()) (apply guest Nothing (sec 1020) (batchOf "s2" guestA [pointAt 1020 20.9] noExtras Nothing False []) f')
+          `shouldBe` Left (Refusal "live sharing is off for 10 more min")
+        fmap (const ()) (apply guest Nothing (sec 1020) (batchOf "s3" guestB [pointAt 1020 20.9] noExtras Nothing False []) f') `shouldBe` Right ()
+        map (sharerName . fst) (M.toList f'.bans) `shouldBe` [guest]
+        given (unban guest f') \(lifted, f'') -> do
+          lifted `shouldBe` [ByRider guest, ByDevice guestA]
+          f''.bans `shouldBe` M.empty
+    -- a guest not seen live is banned by its name
+    fst4 (ban guest (sec 1610) (sec 1010) emptyFeed) `shouldBe` [ByRider guest]
+    map (sharerFrom . sharerKey) [ByRider walter, ByDevice guestA] `shouldBe` [ByRider walter, ByDevice guestA]
 
   it "thins a first load to the trail, keeping the last point" do
     given (run [(walter, sec 3000, batch "s1" [1 .. 3001] False [])]) \(f, _) -> do
@@ -341,9 +363,9 @@ spec = do
         map (\(sid, _, _) -> sid) (fst (take_ f')) `shouldBe` []
       M.keys (prune (later (liveKeep + 1) (sec 1010)) f).sessions `shouldBe` []
 
-  it "names a guest as the Python server does" do
+  it "names a guest from its device, the same every time" do
     map guestName [Device "56475aa75463474c0285df5dbf2bcab7", Device "replay", Device "0000000a"]
-      `shouldBe` [Rider "quiet-mahi", Rider "zippy-ulua", Rider "brave-honu"]
+      `shouldBe` [Rider "quiet-mahi-590", Rider "zippy-ulua-111", Rider "brave-honu-0"]
   where
     m = QuickMessage "q1" (sec 1015) "Going to be a while" False KM.empty
     m2 = QuickMessage "q2" (sec 1016) "I'm OK" False KM.empty
@@ -359,6 +381,11 @@ spec = do
     said q at = Message q.id q.t q.text q.urgent (sec at) q.extra
     riders f t = (snapshot Nothing (PointsAfter (sec 0)) t f).riders
     boat = Escort escortIcon Nothing []
+    -- two guests' devices that get the same name
+    guestA = Device "00000000aaaa"
+    guestB = Device "000fa000bbbb"
+    guest = guestName guestA
+    fst4 (a, _, _, _) = a
     -- past 'active' since the last point, heard from a minute before
     quietAt = later (active + 60) (sec 1020)
     noFix =

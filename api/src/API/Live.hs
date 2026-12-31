@@ -38,6 +38,10 @@ module API.Live
   , Replay (..)
     -- * Names
   , guestName
+  , Sharer (..)
+  , sharerName
+  , sharerKey
+  , sharerFrom
   , ridersOf
   , replayer
     -- * Limits
@@ -517,10 +521,12 @@ tshow = T.pack . show
 replayer :: Device
 replayer = Device "replay"
 
--- | A name for a device not linked to a rider: adjective-animal from its
--- hash, the same every time, and with a hyphen no real rider's name has.
+-- | A name for a device not linked to a rider: adjective-animal-number
+-- from its hash, the same every time, and with hyphens no real rider's
+-- name has. A million or so of them (dwp #201: 1,024 was too few, and two
+-- guests that share a name share a place on the live map and a crew).
 guestName :: Device -> Rider
-guestName (Device h) = Rider (T.filter (/= '\'') (pick adjectives n <> "-" <> pick animals (n `div` 32)))
+guestName (Device h) = Rider (T.filter (/= '\'') (pick adjectives n <> "-" <> pick animals (n `div` 32) <> "-" <> tshow ((n `div` 1024) `mod` 1000)))
   where
     -- a device that isn't hex (the replayer) is hashed first
     n = fromMaybe 0 (hexPrefix h <|> hexPrefix (T.pack (show (hashWith SHA256 (TE.encodeUtf8 h)))))
@@ -536,6 +542,28 @@ guestName (Device h) = Rider (T.filter (/= '\'') (pick adjectives n <> "-" <> pi
       [ "honu", "nai'a", "mano", "kohola", "ulua", "opihi", "iwa", "nene", "pueo", "moa", "heron", "tern"
       , "petrel", "gull", "otter", "seal", "dolphin", "orca", "marlin", "tuna", "wahoo", "mahi", "squid", "crab"
       , "ray", "eel", "shark", "whale", "puffin", "pelican", "albatross", "osprey" ]
+
+-- | Who shares live: a rider by name, or a guest by its device, since
+-- another device can get the same guest name (dwp #201). What a ban is
+-- for; a ban names a guest only when it wasn't seen live to be told apart.
+data Sharer = ByRider Rider | ByDevice Device
+  deriving stock (Eq, Ord, Show)
+
+-- | The name a sharer goes by: the rider's, or the guest's.
+sharerName :: Sharer -> Rider
+sharerName = \case
+  ByRider r  -> r
+  ByDevice d -> guestName d
+
+-- | How live_bans keeps whom a ban is for: a rider's name, or @device:@ and the
+-- device's hash (no rider's name has a colon).
+sharerKey :: Sharer -> Text
+sharerKey = \case
+  ByRider (Rider r)   -> r
+  ByDevice (Device h) -> "device:" <> h
+
+sharerFrom :: Text -> Sharer
+sharerFrom t = maybe (ByRider (Rider t)) (ByDevice . Device) (T.stripPrefix "device:" t)
 
 -- | The follow page's @riders=a,b@ (or repeated): the riders asked for;
 -- none is everyone.

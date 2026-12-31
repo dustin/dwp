@@ -253,7 +253,7 @@ struct AdminBansView: View {
                 }
             }
             Section {
-                TextField("Rider, or a guest's name (flying-ray)", text: $name)
+                TextField("Rider, or a guest's name (flying-ray-417)", text: $name)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Ban from live sharing…", role: .destructive) { banning = name.trimmingCharacters(in: .whitespaces).lowercased() }
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)

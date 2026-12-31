@@ -68,7 +68,7 @@ import           Control.Monad             (mfilter)
 import           Data.Aeson                (Object, ToJSON (..), Value (..), object, (.=))
 import qualified Data.Aeson.KeyMap         as KM
 import           Data.Aeson.Types          (Pair)
-import           Data.Containers.ListUtils (nubOrdOn)
+import           Data.Containers.ListUtils (nubOrd, nubOrdOn)
 import           Data.Int                  (Int64)
 import           Data.List                 (sortOn)
 import           Data.Map.Strict           (Map)
@@ -218,7 +218,7 @@ data Feed = Feed
   , pending  :: Map Text Pending
   , quiet    :: Set Text -- ^ told went quiet; cleared when they speak again
   , stopped  :: Set Text -- ^ sessions an admin ended: anything more from them is refused (logged: live_sessions.stopped)
-  , bans     :: Map Rider Timestamp -- ^ riders (or guests) whose live sharing is off until a time
+  , bans     :: Map Sharer Timestamp -- ^ riders (or guests' devices) whose live sharing is off until a time
   , crews    :: Map Rider (Set Rider) -- ^ each rider's crew-mates (riders who share a crew), from crew_members: who hears their messages
   }
 
@@ -252,16 +252,20 @@ data Edge = Edge {kind :: EdgeKind, session :: Text, escorting :: Bool}
 -- A device's new session ends any other it left open (the app was killed
 -- or reinstalled before it could say so), and a new escort ends its
 -- rider's other escorts too: one person, one escort. Not for the
--- replayer, which plays several runs at once, nor for a filler.
+-- replayer, which plays several runs at once, nor for a filler. A guest
+-- is its device (dwp #201: another device can share its name), so a
+-- guest's new escort ends only its own, and a guest never fills.
 --
--- A banned rider's batches are refused until the ban is over, and so are
--- those of a session an admin ended ('endRider'). The apps keep recording
--- either way; only live sharing stops.
+-- A banned rider's (or guest device's) batches are refused until the ban
+-- is over, and so are those of a session an admin ended ('endRider'). The
+-- apps keep recording either way; only live sharing stops.
 apply :: Rider -> Maybe Replay -> Timestamp -> LiveBatch -> Feed -> Check (Session, [Edge], Feed)
 apply rider replay now b feed
-  | Just till <- M.lookup rider feed.bans, till > now = refuse (pausedFor now till)
+  | Just till <- banned, till > now = refuse (pausedFor now till)
   | S.member b.session feed.stopped = refuse "this live session was ended"
   | otherwise = applyOpen rider replay now b feed
+  where
+    banned = max (M.lookup (ByRider rider) feed.bans) (M.lookup (ByDevice b.device) feed.bans)
 
 -- | Why a banned rider's batch is refused.
 pausedFor :: Timestamp -> Timestamp -> Text
@@ -274,7 +278,7 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
   Nothing
     | b.filler -> refuse "no such session"
   Just old
-    | old.device /= b.device && not (b.filler && old.rider == rider && isNothing old.escort && isNothing b.escort) ->
+    | old.device /= b.device && not (b.filler && not (isGuest rider b) && old.rider == rider && isNothing old.escort && isNothing b.escort) ->
         refuse "that session is taken"
     | isJust old.escort /= isJust b.escort -> refuse "a run can't become an escort, or an escort a run"
   old -> Right (ses, edges <> endedEdges, feed'')
@@ -284,7 +288,7 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
         | isJust old || b.filler || b.device == replayer = []
         | otherwise =
             [ s.id | s <- M.elems feed.sessions, s.id /= b.session, isNothing s.ended
-            , s.device == b.device || (isJust b.escort && isJust s.escort && s.rider == rider) ]
+            , s.device == b.device || (isJust b.escort && isJust s.escort && not (isGuest rider b) && s.rider == rider) ]
       (endedEdges, feed'') = endAll now superseded feed'
       n = feed.seq + 1
       base = fromMaybe (fresh rider replay b) old
@@ -377,6 +381,18 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
           , quiet = if null added && isNothing alive' then feed.quiet else S.delete b.session feed.quiet
           }
 
+-- | Whether a batch comes as its device's guest name: a guest, whose
+-- device is who it is.
+isGuest :: Rider -> LiveBatch -> Bool
+isGuest rider b = rider == guestName b.device
+
+-- | Who shares a session: its rider, or a guest's device (dwp #201:
+-- two guests can share a name).
+sharerOf :: Session -> Sharer
+sharerOf s
+  | s.rider == guestName s.device = ByDevice s.device
+  | otherwise = ByRider s.rider
+
 -- | A session a batch begins.
 fresh :: Rider -> Maybe Replay -> LiveBatch -> Session
 fresh rider replay b =
@@ -438,28 +454,50 @@ endedAt now s =
 -- | An admin ends a rider's open sessions now (escorts only, runs only, or
 -- both): off the live maps at once, and anything more from them refused,
 -- so the app stops sending. The app keeps recording: a run is never lost.
--- The sessions ended.
+-- The sessions ended. Only the sessions open now, so a guest that shares
+-- the name later isn't stopped by it.
 endRider :: Maybe Bool -> Rider -> Timestamp -> Feed -> ([Text], [Edge], Feed)
-endRider onlyEscorts who now feed =
+endRider onlyEscorts who = endWhere onlyEscorts ((== who) . (.rider))
+
+-- | The open sessions that match ended now, and stopped.
+endWhere :: Maybe Bool -> (Session -> Bool) -> Timestamp -> Feed -> ([Text], [Edge], Feed)
+endWhere onlyEscorts match now feed =
   ( sids
   , es
   , f { stopped = S.union f.stopped (S.fromList sids)
       , pending = foldr (\sid -> M.insertWith (<>) sid (Pending M.empty M.empty M.empty M.empty False True)) f.pending sids
       } )
   where
-    sids = [s.id | s <- M.elems feed.sessions, s.rider == who, isNothing s.ended, maybe True (== isJust s.escort) onlyEscorts]
+    sids = [s.id | s <- M.elems feed.sessions, match s, isNothing s.ended, maybe True (== isJust s.escort) onlyEscorts]
     (es, f) = endAll now sids feed
 
--- | No live sharing from a rider (or guest) until a time: their open
--- sessions end now ('endRider') and their batches are refused till then.
-ban :: Rider -> Timestamp -> Timestamp -> Feed -> ([Text], [Edge], Feed)
-ban who till now feed = (sids, es, f {bans = M.insert who till f.bans})
-  where
-    (sids, es, f) = endRider Nothing who now feed
+-- | Whom a ban by name is for: the devices sharing live as that guest,
+-- when any is (dwp #201: another device can get the same guest name),
+-- else the name.
+bannedBy :: Rider -> Feed -> [Sharer]
+bannedBy who feed = case nubOrd [s.device | s <- M.elems feed.sessions, s.rider == who, s.rider == guestName s.device] of
+  [] -> [ByRider who]
+  ds -> map ByDevice ds
 
--- | A ban lifted early.
-unban :: Rider -> Feed -> Feed
-unban who feed = feed {bans = M.delete who feed.bans}
+-- | No live sharing from a rider (or guest) until a time: their open
+-- sessions end now and their batches are refused till then. A guest seen
+-- live is banned by its device ('bannedBy'). Whom it banned, and the
+-- sessions ended.
+ban :: Rider -> Timestamp -> Timestamp -> Feed -> ([Sharer], [Text], [Edge], Feed)
+ban who till now feed = (targets, sids, es, f {bans = foldr (`M.insert` till) f.bans targets})
+  where
+    targets = bannedBy who feed
+    (sids, es, f) = endWhere Nothing (\s -> any (covers s) targets) now feed
+    covers s = \case
+      ByRider r  -> s.rider == r
+      ByDevice d -> s.device == d
+
+-- | A ban lifted early: the rider's, or every device's that goes by that
+-- guest name. The bans lifted (the name's always, for the log to forget).
+unban :: Rider -> Feed -> ([Sharer], Feed)
+unban who feed = (nubOrd (ByRider who : M.keys gone), feed {bans = kept})
+  where
+    (gone, kept) = M.partitionWithKey (\k _ -> sharerName k == who) feed.bans
 
 -- | Forget sessions nobody has heard from for 'liveKeep', and bans that are over.
 prune :: Timestamp -> Feed -> Feed
@@ -573,19 +611,20 @@ snapshot :: Maybe [Rider] -> After -> Timestamp -> Feed -> Snapshot
 snapshot wanted after now feed =
   Snapshot
     { now
-    , riders = pick [] (sortOn (\s -> (s.rider, Down (fromMaybe s.started s.last))) (filter (isNothing . (.escort)) (M.elems feed.sessions)))
+    , riders = pick Nothing [] (sortOn (\s -> (s.rider, sharerOf s, Down (fromMaybe s.started s.last))) (filter (isNothing . (.escort)) (M.elems feed.sessions)))
     , escorts = escorts (case after of PointsAfter t -> t; BatchesAfter _ -> Timestamp 0) False now feed
     , seq = case after of BatchesAfter _ -> Just feed.seq; PointsAfter _ -> Nothing
     }
   where
-    -- a rider's latest session only: once one is listed, the rest are skipped
-    pick out [] = reverse out
-    pick out (s : rest)
-      | Just r <- listToMaybe out, r.rider == s.rider = pick out rest
-      | not (shown s) || maybe False (s.rider `notElem`) wanted = pick out rest
+    -- a rider's (or guest device's) latest session only: once one is
+    -- listed, the rest are skipped
+    pick _ out [] = reverse out
+    pick listed out (s : rest)
+      | listed == Just (sharerOf s) = pick listed out rest
+      | not (shown s) || maybe False (s.rider `notElem`) wanted = pick listed out rest
       -- a test run only for a page that asks for its rider by name
-      | s.test && maybe True (s.rider `notElem`) wanted = pick out rest
-      | otherwise = pick (row after now s : out) rest
+      | s.test && maybe True (s.rider `notElem`) wanted = pick listed out rest
+      | otherwise = pick (Just (sharerOf s)) (row after now s : out) rest
     shown s =
       max (fromMaybe (Timestamp 0) (heard s)) (fromMaybe (Timestamp 0) s.ended) >= later (negate finishShown) now
         || maybe False (\m -> m.urgent && m.received >= later (negate helpShown) now) (latest now s)

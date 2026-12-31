@@ -3,7 +3,8 @@
 module Spec.LiveLogSpec (spec) where
 
 import           API.Bus                (apiKind)
-import           API.Live               (Escort (..), guestName, liveKeep)
+import           API.Live               (Escort (..), Sharer (..), guestName,
+                                         liveKeep)
 import           API.Types              (Rider (..))
 import           API.Units              (Timestamp (..), later, timestamp)
 import           Control.Concurrent.STM (readTVarIO)
@@ -116,7 +117,8 @@ spec = do
     observeOnce w
     t <- clockNow w
     runIn w (loadFeed t) >>= \f -> do
-      M.keys f.bans `shouldBe` [Rider who]
+      -- a guest seen live is banned by its device (dwp #201)
+      M.keys f.bans `shouldBe` [ByDevice (deviceFor secretA)]
       (.ended) <$> M.lookup "s1-00000000" f.sessions `shouldBe` Just (Just t)
     _ <- rawPost w [("Authorization", "Bearer sekrit")] "/backend/live/ban" (encode (object ["who" .= who, "minutes" .= (0 :: Double)]))
     runIn w (loadFeed t) >>= \f -> M.keys f.bans `shouldBe` []

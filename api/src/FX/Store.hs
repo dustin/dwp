@@ -80,6 +80,7 @@ import           API.Crews       (CrewChange, CrewRoster, CrewRow, CrewSet, Crew
 import           API.Events      (DeviceRow, EventBatch, StoredEvent)
 import           API.Exports     (ExportRow)
 import           API.Health      (WorkoutReq, WorkoutRow)
+import           API.Live        (Sharer)
 import           API.Push        (Ask, Registration, Target)
 import           API.Requests    (RequestRow)
 import           API.RunChecks   (CheckReq)
@@ -187,8 +188,9 @@ data Store :: Effect where
   ForgetStaleTests :: UTCTime -> Store m [DeviceRow]
   -- | The went a recorded run adds: its event's id, 0 if there was one.
   AddWent :: Session -> Store m Int64
-  -- | A rider's live sharing off until a time, or back on (Nothing).
-  SetBan :: Rider -> Maybe Timestamp -> Store m ()
+  -- | A rider's (or guest device's) live sharing off until a time, or back
+  -- on (Nothing).
+  SetBan :: Sharer -> Maybe Timestamp -> Store m ()
   -- | The push notifications due now (each once).
   PushDue :: Timestamp -> Store m [Notice]
   -- | When something in the log comes due by the clock alone.

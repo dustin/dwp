@@ -46,8 +46,9 @@ import           API.Trims                 (TrimRequest (..), parseTrim)
 import qualified API.Trims                 as Trims
 import           API.Live                  (Destination (..), LiveBatch (..),
                                             LivePoint (..), Replay (..),
-                                            Setting (..), noExtras, parseLive,
-                                            replayer, ridersOf)
+                                            Setting (..), Sharer, noExtras,
+                                            parseLive, replayer, ridersOf,
+                                            sharerName)
 import qualified API.Live                  as Live
 import           API.Push                  (parseAskChanges, parseRegistration,
                                             pushTarget, registrationReply)
@@ -67,6 +68,7 @@ import           Data.Aeson                (Object, ToJSON (..), Value (..),
                                             decodeStrict, object, (.=))
 import qualified Data.Aeson.Key            as K
 import qualified Data.Aeson.KeyMap         as KM
+import           Data.Map.Strict           (Map)
 import qualified Data.Map.Strict           as M
 import           Data.Aeson.Types          (Pair)
 import qualified Data.ByteArray            as BA
@@ -532,7 +534,7 @@ adminView days = do
     [ "push" .= object ["off" .= off, "since" .= since]
     , "requests" .= claims
     , "devices" .= recent
-    , "bans" .= [object ["who" .= w, "until" .= till] | (w, till) <- M.toList bans]
+    , "bans" .= bansJson bans
     , "admins" .= as
     , "crews" .= roster
     , "days" .= days ])
@@ -548,8 +550,7 @@ applyAdmin by@(Rider byName) op t = case op of
     pure (Right [])
   OnDevice action d -> onDevice action d
   Ban who minutes -> do
-    setBan who (banUntil minutes ts)
-    ended <- banLive who (banUntil minutes ts) ts
+    ended <- banFor who minutes ts
     pure (Right ["until" .= banUntil minutes ts, "ended" .= ended])
   End who kind -> do
     ended <- endLive kind who ts
@@ -735,9 +736,7 @@ liveBanPost = do
   body <- bounded 4096
   (who, minutes) <- maybe (refuse status400 shape) pure (decodeStrict body >>= asObject >>= banOf)
   t <- timestamp <$> lift now
-  ended <- lift do
-    setBan who (banUntil minutes t)
-    banLive who (banUntil minutes t) t
+  ended <- lift (banFor who minutes t)
   json (object ["until" .= banUntil minutes t, "ended" .= ended])
   where
     shape = "body is {who, minutes}"
@@ -745,6 +744,19 @@ liveBanPost = do
       who <- field "who" o >>= asText
       minutes <- field "minutes" o >>= asNumber
       if minutes < 0 || minutes > 30 * 24 * 60 then Nothing else Just (Rider (T.toLower who), minutes)
+
+-- | Ban a rider or guest by name for so many minutes from a time (0
+-- lifts it), in the feed and the log: the sessions it ended. A guest seen
+-- live is banned by its device (dwp #201).
+banFor :: (Store :> es, Live :> es) => Rider -> Double -> Timestamp -> Eff es [Text]
+banFor who minutes t = do
+  (banned, ended) <- banLive who (banUntil minutes t) t
+  for_ banned \b -> setBan b (banUntil minutes t)
+  pure ended
+
+-- | The bans not over yet, by the names they go by: [{who, until}].
+bansJson :: Map Sharer Timestamp -> [Value]
+bansJson bans = [object ["who" .= sharerName b, "until" .= till] | (b, till) <- M.toList bans]
 
 -- | When a ban of so many minutes from a time is over; Nothing for 0 (lifted).
 banUntil :: Double -> Timestamp -> Maybe Timestamp
@@ -756,7 +768,7 @@ banUntil minutes t
 liveBansGet :: Api es => Action es ()
 liveBansGet = do
   bans <- lift (bansNow . timestamp =<< now)
-  json (object ["bans" .= [object ["who" .= who, "until" .= till] | (who, till) <- M.toList bans]])
+  json (object ["bans" .= bansJson bans])
 
 -- | The bot's !push: {off: true|false} turns notifications off or on (off:
 -- none go out, and the bot posts what each would have said). The answer,
