@@ -34,7 +34,8 @@ import           FX.Store                   (pushDevices)
 import           FX.Wake                    (waitWoken)
 import           Push.Jwt                   (es256)
 import           Push.Loop                  (Sender, pushTick, tellExports)
-import           Push.Conditions            (Kind (..), Rating (..), Side (..),
+import           Push.Conditions            (Announce (..), Kind (..), Rating (..),
+                                             Side (..),
                                              announcements)
 import           Push.Notice
 import           Push.Replies               (Outcome (..), apnsOutcome,

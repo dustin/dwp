@@ -60,7 +60,7 @@ import           Live.Feed            (Eta (..), Message (..), Session (..),
                                        etaOf, pointNear, trackKm)
 import           Push.Conditions      (Announce (..), Kind (..), Picks, heard,
                                        kindKey, outOf10, sideKey, sideName,
-                                       sideSpot, sides)
+                                       sideSpot, allSides)
 import qualified Data.Map.Strict      as M
 
 -- | A new session this soon after the rider's last one carries the run on.
@@ -366,7 +366,7 @@ conditionsAlert sid a =
         Consider -> "🤔 " <> names <> " " <> verb <> " worth considering (" <> told <> ")"
         Good -> "🤙 " <> names <> " " <> verb <> " looking good (" <> told <> ")"
         Really -> "🔥 " <> names <> " " <> verb <> " really good now (" <> told <> ")"
-    , body = T.intercalate ", " [sideName s <> " " <> outOf10 (score s) | s <- sides] <> ". Tap for conditions."
+    , body = T.intercalate ", " [sideName s <> " " <> outOf10 (score s) | s <- allSides] <> ". Tap for conditions."
     , data_ = KM.fromList
         [ ("kind", String "conditions"), ("conditions", String (kindKey a.kind)), ("session", String sid)
         , ("replay", Bool False), ("sides", String (T.intercalate "," (map (sideKey . fst) a.sides)))
