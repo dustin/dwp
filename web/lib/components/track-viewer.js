@@ -268,6 +268,7 @@ export function trackViewer(
   const root = html`<div class="track-app">
     ${mapEl}
     ${windBox ? html`<div class="track-wind-area">${windBox}</div>` : ''}
+    ${currents?.legend ?? ''}
     <header class="track-bar">
       <a class="track-back" href=${backHref} aria-label="Back to the run">‹</a>
       <div class="track-title">
