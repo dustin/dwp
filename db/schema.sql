@@ -636,6 +636,26 @@ CREATE TABLE ocean_current(
   v DOUBLE
 );
 
+-- Each run's ocean current (dwp #240), from ocean_current by
+-- db/current-ingest: per moving minute of the track, the nearest model cell
+-- (within ~6 km), its current interpolated between the 3-hourly steps
+-- (settled hindcast where there is one, else the newest forecast), split
+-- into the part along the direction of travel and the part across it.
+-- label is 'with' (along_kn >= 0.2), 'against' (<= -0.2) or 'slack'; null
+-- with the numbers when no minute had a cell (a run elsewhere, or before
+-- the data). final: all from the hindcast, so it won't change; rows that
+-- aren't are worked out again once the hindcast covers the run.
+CREATE TABLE run_current(
+  dwid UUID,
+  label VARCHAR,
+  along_kn DOUBLE,  -- mean current along the direction of travel: + with the run, - against
+  cross_kn DOUBLE,  -- mean size of the current across it
+  speed_kn DOUBLE,  -- mean current speed
+  minutes INTEGER,  -- moving minutes that had a model cell
+  final BOOLEAN,
+  computed_at TIMESTAMP WITH TIME ZONE
+);
+
 -- What publish (dwp_publish.py) has put in S3, one row per object: key
 -- under the bucket, sha256 of the uncompressed CSV, size in S3, the JSON
 -- list of headers it went up with, the fingerprint of the database rows it was

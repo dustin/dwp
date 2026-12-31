@@ -6,6 +6,7 @@ against it, or slack (dwp #238, #239).
     ./current-ingest                     # newest forecast + the settled hindcast of the last days
     ./current-ingest --backfill          # the hindcast since the first run (dws), month by month
     ./current-ingest --backfill --from 2024-06-01   # pick up where a backfill stopped
+    ./current-ingest --runs              # work every run's current out again (run_current)
 
 Source: PacIOOS ROMS for the main Hawaiian islands on its ERDDAP, surface
 layer (0.25 m), ~4 km grid, 3-hourly, tides included. Two datasets:
@@ -24,6 +25,12 @@ as land, so the cells are mostly 1-4 km off). u and v are knots toward east
 and north, the way the water moves. Each fetch is its own transaction; it
 never creates or changes tables: ocean_current must already exist
 (schema.sql, migrate-ocean-current.sql).
+
+Each run's current (run_current, dwp #240; how it is worked out is in
+RUN_CURRENT and schema.sql) is filled after every fetch, BATCH runs per
+transaction: runs that have no row yet, and runs whose row isn't final
+once the hindcast covers them. --runs does every run again (after a
+change to RUN_CURRENT, or trims).
 
 Run it with the conditions job (update-buoys), from db's nix dev shell.
 """
@@ -53,6 +60,8 @@ RECENT = timedelta(days=10)  # how far back the regular run looks for hindcast h
 FORECAST_EVERY = timedelta(hours=6)
 ERDDAP = "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/"
 KN = 1.943844
+BATCH = 50  # runs per transaction: run_points' windows over every run at once run out of memory
+SLACK_KN = 0.2  # mean along-track current under this either way is slack
 
 
 def log(msg):
@@ -155,6 +164,113 @@ def hindcast(t0, t1):
     return 0
 
 
+# The current along each run in want(dwid). Per minute of track (the first
+# real trackpoint), the way it went to the next minute's point; minutes
+# that moved under 1 m/s (stops, falls) or are more than 2 minutes apart
+# are left out. Each minute takes the nearest model cell within ~6 km and
+# its current interpolated between the 3-hourly steps around it: the
+# hindcast where it has both steps, else the newest forecast of each.
+RUN_CURRENT = """
+create or replace temp table run_current_new as
+with pts as (
+  select dwid, min(ts) as ts, arg_min(lat, ts) as lat, arg_min(lon, ts) as lon
+  from run_points
+  where dwid in (select dwid from want) and not synthetic and lat is not null
+  group by dwid, time_bucket(interval 1 minute, ts)
+),
+seg as (
+  select dwid, ts, lat, lon,
+         (lead(lon) over w - lon) * cos(radians(lat)) * 111320 as dx,
+         (lead(lat) over w - lat) * 110574 as dy,
+         epoch(lead(ts) over w) - epoch(ts) as dt
+  from pts window w as (partition by dwid order by ts)
+),
+moving as (
+  select *, sqrt(dx * dx + dy * dy) as d from seg
+  where dt between 30 and 120 and sqrt(dx * dx + dy * dy) / dt >= 1.0
+),
+cells as (select distinct lat, lon from ocean_current),
+near as (
+  select m.*, c.lat as clat, c.lon as clon,
+         to_timestamp(floor(epoch(m.ts) / 10800) * 10800) as t0
+  from moving m join cells c on abs(c.lat - m.lat) < 0.055 and abs(c.lon - m.lon) < 0.06
+  qualify row_number() over (partition by m.dwid, m.ts
+            order by (c.lat - m.lat) ^ 2 + ((c.lon - m.lon) * cos(radians(m.lat))) ^ 2) = 1
+),
+vals as (
+  select lat, lon, ts,
+         any_value(u) filter (where model = 'roms_hiig_assim') as hu,
+         any_value(v) filter (where model = 'roms_hiig_assim') as hv,
+         arg_max(u, issued) filter (where model = 'roms_hiig') as fu,
+         arg_max(v, issued) filter (where model = 'roms_hiig') as fv
+  from ocean_current
+  where ts between (select min(t0) from near) and (select max(t0) from near) + interval 3 hour
+  group by all
+),
+cur as (
+  select n.dwid, n.dx, n.dy, n.d,
+         (a.hu is not null and b.hu is not null) as hind,
+         (epoch(n.ts) - epoch(n.t0)) / 10800 as f,
+         case when hind then a.hu else a.fu end as u0, case when hind then b.hu else b.fu end as u1,
+         case when hind then a.hv else a.fv end as v0, case when hind then b.hv else b.fv end as v1
+  from near n
+  join vals a on a.lat = n.clat and a.lon = n.clon and a.ts = n.t0
+  join vals b on b.lat = n.clat and b.lon = n.clon and b.ts = n.t0 + interval 3 hour
+),
+uv as (
+  select dwid, hind, dx / d as ex, dy / d as ey, u0 + (u1 - u0) * f as u, v0 + (v1 - v0) * f as v
+  from cur where u0 is not null and u1 is not null
+),
+per as (
+  select dwid, avg(u * ex + v * ey) as along_kn, avg(abs(u * ey - v * ex)) as cross_kn,
+         avg(sqrt(u * u + v * v)) as speed_kn, count(*)::integer as minutes, bool_and(hind) as hind
+  from uv group by dwid
+)
+select w.dwid,
+       case when p.minutes is null then null
+            when p.along_kn >= {slack} then 'with'
+            when p.along_kn <= -{slack} then 'against'
+            else 'slack' end as label,
+       round(p.along_kn, 2) as along_kn, round(p.cross_kn, 2) as cross_kn, round(p.speed_kn, 2) as speed_kn,
+       coalesce(p.minutes, 0) as minutes,
+       -- Final once the settled hindcast is past the run's end, whatever it found.
+       coalesce((select max(ts) from ocean_current where model = 'roms_hiig_assim'), '-infinity'::timestamptz)
+         >= w.run_end + interval 3 hour as final,
+       now() as computed_at
+from want w left join per p using (dwid);
+"""
+
+
+def label_runs(everything=False):
+    """Fill run_current (see RUN_CURRENT) for the runs that need it."""
+    if not duckdb("select 1 from information_schema.tables where table_catalog = 'dwp' "
+                  "and table_name = 'run_current';", json_out=True):
+        raise PublishError("no run_current table in the database (see migrate-ocean-current.sql)")
+    redo = "true" if everything else """c.dwid is null
+              or (not c.final and coalesce((select max(ts) from ocean_current where model = 'roms_hiig_assim'),
+                                           '-infinity'::timestamptz) >= e.run_end + interval 3 hour)"""
+    runs = duckdb(f"""
+        with e as (select dwid, max(ts) as run_end from dws
+                   where dwid in (select id from dwlist where date >= (select min(day) - 1 from ocean_current))
+                   group by dwid)
+        select e.dwid::varchar as dwid, epoch(e.run_end) as run_end
+        from e left join run_current c using (dwid)
+        where {redo}
+        order by e.run_end;""", json_out=True)
+    for i in range(0, len(runs), BATCH):
+        batch = runs[i:i + BATCH]
+        want = temp_table("want", [("dwid", "UUID"), ("run_end", "TIMESTAMPTZ")],
+                          [(r["dwid"], datetime.fromtimestamp(r["run_end"], timezone.utc).isoformat())
+                           for r in batch])
+        duckdb(want + RUN_CURRENT.format(slack=SLACK_KN) + """
+            begin;
+            delete from run_current where dwid in (select dwid from want);
+            insert into run_current by name select * from run_current_new;
+            commit;""", what=f"run_current {i + len(batch)}/{len(runs)}")
+    if runs:
+        log(f"run_current: {len(runs)} runs worked out")
+
+
 def first_run_day():
     r = duckdb("select min(date) as d from dws;", json_out=True)
     return date.fromisoformat(r[0]["d"]) if r and r[0]["d"] else HINDCAST_START
@@ -166,13 +282,18 @@ def main():
     settled = now - SETTLED
     try:
         check_table()
+        if "--runs" in args:
+            label_runs(everything=True)
+            return 0
         if "--backfill" in args:
             if "--from" in args:
                 start = date.fromisoformat(args[args.index("--from") + 1])
             else:
                 start = max(first_run_day(), HINDCAST_START)
             log(f"backfilling {HINDCAST} from {start}")
-            return hindcast(datetime(start.year, start.month, start.day, tzinfo=timezone.utc), settled)
+            failed = hindcast(datetime(start.year, start.month, start.day, tzinfo=timezone.utc), settled)
+            label_runs()
+            return failed
         failed = 0
         last = newest(FORECAST, "issued")
         if last is None or now - last >= FORECAST_EVERY:
@@ -187,7 +308,9 @@ def main():
                 log(f"{FORECAST} {area}: {len(rows)} cell-hours fetched")
         have = newest(HINDCAST, "ts")
         t0 = max(have + timedelta(hours=1) if have else now - RECENT, now - RECENT)
-        return hindcast(t0, settled) or failed
+        failed = hindcast(t0, settled) or failed
+        label_runs()
+        return failed
     except PublishError as e:
         log(str(e))
         return 1
