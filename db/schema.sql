@@ -665,6 +665,23 @@ CREATE TABLE run_current_minutes(
   ts TIMESTAMP WITH TIME ZONE,
   along_kn DOUBLE,
   cross_kn DOUBLE,
+  hind BOOLEAN,
+  u_kn DOUBLE,  -- the current itself, knots toward east and north (#257)
+  v_kn DOUBLE
+);
+
+-- The model's cells around each run (#257), for the maps' Model current
+-- layer: every cell within ~9 km of its moving minutes at each 3-hourly step
+-- from before its start to after its end. u_kn and v_kn are knots toward east
+-- and north; hind as in run_current_minutes. Published per run as
+-- runs/rider=<rider>/dwid=<id>/current_grid.csv.
+CREATE TABLE run_current_grid(
+  dwid UUID,
+  ts TIMESTAMP WITH TIME ZONE,
+  lat DOUBLE,
+  lon DOUBLE,
+  u_kn DOUBLE,
+  v_kn DOUBLE,
   hind BOOLEAN
 );
 

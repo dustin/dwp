@@ -22,6 +22,7 @@ import { windSampler } from './wind-at.js';
 import { speedColor, APPROXIMATE_COLOR } from './map.js';
 import { addWindRose, windRoseScale, WIND_SPEED_COLORS } from './wind-rose.js';
 import { FOIL_THRESHOLD_KPH } from './color.js';
+import { currentLayers } from './current-map.js';
 import {
   mapboxgl,
   mapStyle,
@@ -237,11 +238,13 @@ export function addCourseLayers(map, courseLines, on = true) {
 // ({lon, lat, summary, text}, with summary from summarizeSwellPartition).
 // `trim` is run.json's (db/app-json.mjs): what the run's trim cut.
 // `courseLines` (data.js courseLinesFor) are the start and finish lines
-// the run is timed on (dwp #143).
+// the run is timed on (dwp #143). `current` ({minutes(), grid()}, each a
+// promise of the run's current rows, dwp #257) adds the Current and Model
+// current layers, off until picked.
 export function trackViewer(
   meta,
   points,
-  { invalidation, backHref, callouts = [], fastestSegment = null, wind = [], buoy = null, trim = null, courseLines = [] } = {}
+  { invalidation, backHref, callouts = [], fastestSegment = null, wind = [], buoy = null, trim = null, courseLines = [], current = null } = {}
 ) {
   const approximate = points[0]?.approximate ?? false;
   const end = new Date(meta.ts.getTime() + meta.duration_sec * 1000);
@@ -255,6 +258,12 @@ export function trackViewer(
   const windNow = wind.length ? windSampler(wind) : null;
   const trimmed = trim && trim.head.points.length + trim.tail.points.length > 0;
   const chart = approximate || points.length < 2 ? null : strip(points, { onSelect: i => select(i) });
+  let styleReady;
+  const ready = new Promise(resolve => (styleReady = resolve));
+  const currents =
+    current && !approximate
+      ? currentLayers({ load: current, points, map: () => map, ready: () => ready, onLoaded: () => select(selected, { keepInfo: true }) })
+      : null;
 
   const root = html`<div class="track-app">
     ${mapEl}
@@ -323,6 +332,8 @@ export function trackViewer(
     // all when the station was down or the run's region has no station.
     const w = approximate ? null : windNow?.(d.ts);
     const windText = w && fmt.windShort(w.wavg, w.wgust, w.wdir);
+    currents?.pick(d.ts);
+    const cur = approximate ? null : currents?.at(d.ts);
     readout.replaceChildren(
       ...(approximate
         ? [html`<span>${fmt.clock(meta.ts)}–${fmt.clock(end)}</span>`, html`<span>${meta.paddle_up_count ?? 0} paddle ups</span>`]
@@ -332,6 +343,7 @@ export function trackViewer(
             html`<span><b>${d.hr ?? '–'}</b> bpm</span>`,
             html`<span><b>${fmt.distanceOf(d.distance).toFixed(2)}</b> ${fmt.distanceLabel}</span>`,
             windText && html`<span class="track-readout-wind">${w.approx ? '≈' : ''}${windText}</span>`,
+            cur && html`<span class="track-readout-wind" style="color: ${cur.color}" title=${cur.title}><b style="font-size: inherit">${cur.text}</b></span>`,
           ].filter(Boolean))
     );
   }
@@ -376,6 +388,7 @@ export function trackViewer(
       trimmed && { key: 'trimmed', title: 'Trimmed parts', on: true, apply: on => visible('trimmed', (shown.trimmed = on)) },
       courseLines.length && { key: 'course', title: 'Course lines', on: true,
         apply: on => ['course-lines', 'course-labels'].forEach(id => visible(id, (shown.course = on))) },
+      ...(currents?.layers ?? []),
     ].filter(Boolean);
     if (layers.length) map.addControl(new LayersControl(layers), 'top-right');
     if (trim) map.addControl(new TrimControl(trim, meta, fmt.seconds), 'top-right');
@@ -464,6 +477,7 @@ export function trackViewer(
         if (shown.buoy === false) buoyEl.style.display = 'none';
       }
       root.dataset.ready = 'true';
+      styleReady();
     });
 
     // Tap (or click) near the track to pick the closest point, within a

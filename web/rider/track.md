@@ -117,7 +117,7 @@ pager: false
 </style>
 
 ```js
-import {fetchMeta, riderFile, fetchRun, fetchRunJson, fetchWind, fetchSwell, fetchBeachLines, courseLinesFor, rider} from "./components/data.js";
+import {fetchMeta, riderFile, fetchRun, fetchRunCurrent, fetchRunCurrentGrid, fetchRunJson, fetchWind, fetchSwell, fetchBeachLines, courseLinesFor, rider} from "./components/data.js";
 import {lastAccount, canEdit} from "./components/sign-in.js";
 import {trackViewer} from "./components/track-viewer.js";
 import {findCallouts} from "./components/callouts.js";
@@ -146,6 +146,8 @@ const buoy = swellReading && {
 };
 
 display(points.length > 0
-  ? trackViewer(meta, points, {invalidation, backHref: `run.html?id=${meta.id}`, callouts, fastestSegment, wind, buoy, trim, courseLines: courseLinesFor(beachLines, meta)})
+  ? trackViewer(meta, points, {invalidation, backHref: `run.html?id=${meta.id}`, callouts, fastestSegment, wind, buoy, trim, courseLines: courseLinesFor(beachLines, meta),
+      // The current model covers Kīhei and the north shore (dwp #257).
+      current: meta.region === "Kihei" || meta.region === "Maui North Shore" ? {minutes: () => fetchRunCurrent(meta), grid: () => fetchRunCurrentGrid(meta)} : null})
   : html`<p style="padding: 1em">No track for this run. <a href="run.html?id=${meta.id}">Back to the run</a></p>`);
 ```

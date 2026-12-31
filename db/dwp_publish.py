@@ -33,7 +33,8 @@ local copy. Wind forecasts (wind_forecast, from
 forecast-ingest) publish the same way under wind_forecast/, and the route
 current forecast (the current_forecast view over current-ingest's
 ocean_current) under current_forecast/. Each run's current minutes go
-beside its track as current.csv. publish only
+beside its track as current.csv, and the model cells around it as
+current_grid.csv. publish only
 reads the database.
 
 The manifest, the database's publish_manifest table (schema.sql), records,
@@ -253,15 +254,17 @@ class Heatmap(Table):
 
 
 class RunCurrent(Table):
-    """Each run's ocean current minutes (run_current_minutes, dwp #241), one
-    current.csv beside its track, for the run page's Current tile and line.
-    Only runs that had any (Kīhei and the north shore) have one."""
+    """A per-run ocean current file beside the run's track: current.csv from
+    run_current_minutes (dwp #241: the run page's Current tile, line and the
+    maps' Current arrows, #257) or current_grid.csv from run_current_grid
+    (#257: the maps' Model current layer). Only runs that had any (Kīhei and
+    the north shore) have them."""
 
-    def __init__(self):
+    def __init__(self, table, file, order):
         super().__init__(
-            "run_current", "run_current_minutes x join dwlist l on x.dwid = l.id where l.rider is not null",
-            "'runs/rider=' || l.rider || '/dwid=' || x.dwid || '/current.csv'",
-            "x.* exclude (dwid)", "ts", "max(x.ts) > current_timestamp - interval 14 days")
+            table, f"{table} x join dwlist l on x.dwid = l.id where l.rider is not null",
+            f"'runs/rider=' || l.rider || '/dwid=' || x.dwid || '/{file}'",
+            "x.* exclude (dwid)", order, "max(x.ts) > current_timestamp - interval 14 days")
 
     def filter(self, keys):
         ids = [re.search(r"/dwid=([^/]+)/", k).group(1) for k in keys]
@@ -298,7 +301,8 @@ TABLES = [
     conditions("wind_forecast", order="ts, model, issued, lead_days"),
     # The route current forecast for the Kīhei and Maliko pages (dwp #241).
     conditions("current_forecast"),
-    RunCurrent(),
+    RunCurrent("run_current_minutes", "current.csv", "ts"),
+    RunCurrent("run_current_grid", "current_grid.csv", "ts, lat, lon"),
     # file is where the image is on this machine; not published.
     conditions("cam_images", cols="x.* exclude (site, day, file)", order="ts, kind"),
     # Trail heatmaps: how many runs passed through each cell of the

@@ -1,4 +1,4 @@
--- dwp #238, #240, #241: ocean current along the runs, each run's current
+-- dwp #238, #240, #241, #257: ocean current along the runs, each run's current
 -- and its minutes (db/current-ingest), and the route forecast view the
 -- pages read. Run once with duckq before deploying the code that uses them;
 -- schema.sql has them too. Safe to run again (a database that ran an
@@ -31,6 +31,19 @@ CREATE TABLE IF NOT EXISTS run_current_minutes(
   ts TIMESTAMP WITH TIME ZONE,
   along_kn DOUBLE,
   cross_kn DOUBLE,
+  hind BOOLEAN
+);
+
+ALTER TABLE run_current_minutes ADD COLUMN IF NOT EXISTS u_kn DOUBLE;
+ALTER TABLE run_current_minutes ADD COLUMN IF NOT EXISTS v_kn DOUBLE;
+
+CREATE TABLE IF NOT EXISTS run_current_grid(
+  dwid UUID,
+  ts TIMESTAMP WITH TIME ZONE,
+  lat DOUBLE,
+  lon DOUBLE,
+  u_kn DOUBLE,
+  v_kn DOUBLE,
   hind BOOLEAN
 );
 

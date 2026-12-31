@@ -168,8 +168,8 @@ def hindcast(t0, t1):
 # The current along each run in want(dwid). Per minute of track (the first
 # real trackpoint), the way it went to the next minute's point; minutes
 # that moved under 1 m/s (stops, falls) or are more than 2 minutes apart
-# are left out. Each minute takes the nearest model cell within ~6 km and
-# its current interpolated between the 3-hourly steps around it: the
+# are left out. Each minute blends the nearest model cells within 6 km
+# (see near), each interpolated between the 3-hourly steps around it: the
 # hindcast where it has both steps, else the newest forecast of each.
 RUN_CURRENT = """
 create or replace temp table run_current_min_new as
@@ -191,12 +191,16 @@ moving as (
   where dt between 30 and 120 and sqrt(dx * dx + dy * dy) / dt >= 1.0
 ),
 cells as (select distinct lat, lon from ocean_current),
+-- Up to the 4 nearest cells within 6 km, weighted by inverse squared
+-- distance, so the current doesn't jump where the run crosses from one
+-- 4 km cell to the next.
 near as (
   select m.*, c.lat as clat, c.lon as clon,
-         to_timestamp(floor(epoch(m.ts) / 10800) * 10800) as t0
+         to_timestamp(floor(epoch(m.ts) / 10800) * 10800) as t0,
+         1 / greatest(((c.lat - m.lat) * 110.574) ^ 2 + ((c.lon - m.lon) * cos(radians(m.lat)) * 111.32) ^ 2, 0.25) as w
   from moving m join cells c on abs(c.lat - m.lat) < 0.055 and abs(c.lon - m.lon) < 0.06
-  qualify row_number() over (partition by m.dwid, m.ts
-            order by (c.lat - m.lat) ^ 2 + ((c.lon - m.lon) * cos(radians(m.lat))) ^ 2) = 1
+  where ((c.lat - m.lat) * 110.574) ^ 2 + ((c.lon - m.lon) * cos(radians(m.lat)) * 111.32) ^ 2 <= 36
+  qualify row_number() over (partition by m.dwid, m.ts order by w desc) <= 4
 ),
 vals as (
   select lat, lon, ts,
@@ -209,7 +213,7 @@ vals as (
   group by all
 ),
 cur as (
-  select n.dwid, n.ts, n.dx, n.dy, n.d,
+  select n.dwid, n.ts, n.lat, n.lon, n.dx, n.dy, n.d, n.w,
          (a.hu is not null and b.hu is not null) as hind,
          (epoch(n.ts) - epoch(n.t0)) / 10800 as f,
          case when hind then a.hu else a.fu end as u0, case when hind then b.hu else b.fu end as u1,
@@ -219,12 +223,34 @@ cur as (
   join vals b on b.lat = n.clat and b.lon = n.clon and b.ts = n.t0 + interval 3 hour
 ),
 uv as (
-  select dwid, ts, hind, dx / d as ex, dy / d as ey, u0 + (u1 - u0) * f as u, v0 + (v1 - v0) * f as v
-  from cur where u0 is not null and u1 is not null
+  select dwid, ts, any_value(lat) as lat, any_value(lon) as lon, bool_and(hind) as hind, any_value(dx) / any_value(d) as ex, any_value(dy) / any_value(d) as ey,
+         sum(w * (u0 + (u1 - u0) * f)) / sum(w) as u, sum(w * (v0 + (v1 - v0) * f)) / sum(w) as v
+  from cur where u0 is not null and u1 is not null and v0 is not null and v1 is not null
+  group by dwid, ts
 )
-select dwid, ts, u * ex + v * ey as along_kn, abs(u * ey - v * ex) as cross_kn,
-       sqrt(u * u + v * v) as speed_kn, hind
+select dwid, ts, lat, lon, u * ex + v * ey as along_kn, abs(u * ey - v * ex) as cross_kn,
+       sqrt(u * u + v * v) as speed_kn, u as u_kn, v as v_kn, hind
 from uv;
+
+-- The model's cells around each run (its moving minutes' box plus ~5 km)
+-- at every 3-hourly step from before its start to after its end, for the
+-- maps' Model current layer: hindcast where there is one, else the newest
+-- forecast.
+create or replace temp table run_current_grid_new as
+with box as (
+  select dwid, min(lat) - 0.08 as la0, max(lat) + 0.08 as la1, min(lon) - 0.08 as lo0, max(lon) + 0.08 as lo1,
+         to_timestamp(floor(epoch(min(ts)) / 10800) * 10800) as t0,
+         to_timestamp(ceil(epoch(max(ts)) / 10800) * 10800) as t1
+  from run_current_min_new
+  group by dwid
+)
+select b.dwid, o.ts, o.lat, o.lon,
+       coalesce(any_value(o.u) filter (where o.model = 'roms_hiig_assim'), arg_max(o.u, o.issued) filter (where o.model = 'roms_hiig')) as u_kn,
+       coalesce(any_value(o.v) filter (where o.model = 'roms_hiig_assim'), arg_max(o.v, o.issued) filter (where o.model = 'roms_hiig')) as v_kn,
+       bool_or(o.model = 'roms_hiig_assim') as hind
+from box b join ocean_current o
+  on o.lat between b.la0 and b.la1 and o.lon between b.lo0 and b.lo1 and o.ts between b.t0 and b.t1
+group by all;
 
 create or replace temp table run_current_new as
 with per as (
@@ -250,12 +276,12 @@ from want w left join per p using (dwid);
 def label_runs(everything=False):
     """Fill run_current (see RUN_CURRENT) for the runs that need it."""
     if len(duckdb("select 1 from information_schema.tables where table_catalog = 'dwp' "
-                  "and table_name in ('run_current', 'run_current_minutes');", json_out=True) or []) < 2:
-        raise PublishError("no run_current or run_current_minutes table in the database "
+                  "and table_name in ('run_current', 'run_current_minutes', 'run_current_grid');", json_out=True) or []) < 3:
+        raise PublishError("no run_current, run_current_minutes or run_current_grid table in the database "
                            "(see migrate-ocean-current.sql)")
-    # (A run worked out before run_current_minutes existed has no minutes.)
+    # (A run worked out before run_current_minutes, or its u/v, existed is done again.)
     redo = "true" if everything else """c.dwid is null
-              or (c.minutes > 0 and not exists (select 1 from run_current_minutes m where m.dwid = c.dwid))
+              or (c.minutes > 0 and not exists (select 1 from run_current_minutes m where m.dwid = c.dwid and m.u_kn is not null))
               or (not c.final and coalesce((select max(ts) from ocean_current where model = 'roms_hiig_assim'),
                                            '-infinity'::timestamptz) >= e.run_end + interval 3 hour)"""
     runs = duckdb(f"""
@@ -277,8 +303,13 @@ def label_runs(everything=False):
             insert into run_current by name select * from run_current_new;
             delete from run_current_minutes where dwid in (select dwid from want);
             insert into run_current_minutes by name
-                select dwid, ts, round(along_kn, 2) as along_kn, round(cross_kn, 2) as cross_kn, hind
+                select dwid, ts, round(along_kn, 2) as along_kn, round(cross_kn, 2) as cross_kn,
+                       round(u_kn, 2) as u_kn, round(v_kn, 2) as v_kn, hind
                 from run_current_min_new;
+            delete from run_current_grid where dwid in (select dwid from want);
+            insert into run_current_grid by name
+                select dwid, ts, lat, lon, round(u_kn, 2) as u_kn, round(v_kn, 2) as v_kn, hind
+                from run_current_grid_new;
             commit;""", what=f"run_current {i + len(batch)}/{len(runs)}")
     if runs:
         log(f"run_current: {len(runs)} runs worked out")

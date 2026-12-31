@@ -343,6 +343,19 @@ export async function fetchRunCurrent(meta) {
   }
 }
 
+// The current model's points around a run, at each 3-hourly step from
+// before its start to after its end (current_grid.csv, dwp #257), for the
+// track viewer's Model current layer; [] as fetchRunCurrent.
+export async function fetchRunCurrentGrid(meta) {
+  if (!meta.has_track) return [];
+  try {
+    return (await fetchCSV(runDataURL(meta).replace(/data\.csv$/, 'current_grid.csv'), d3.autoType))
+      .map(d => ({...d, ts: new Date(d.ts)}));
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchRun(meta) {
   if (!meta.has_track) return approximateRoute(meta);
   return fetchCSV(runDataURL(meta), d3.autoType).then(data => trackPoints(meta, data));
