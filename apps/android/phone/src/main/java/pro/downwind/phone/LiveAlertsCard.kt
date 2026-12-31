@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pro.downwind.wear.Asks
+import pro.downwind.wear.record.RunPrefs
 
 /**
  * "Notify me" on the You page, like apps/apple/Phone/LiveAlertsView.swift.
@@ -66,7 +67,10 @@ fun LiveAlertsCard(openCrews: () -> Unit) {
         )
     }
     if (nearly) {
-        choices.forEach { r ->
+        // the riders in this phone's crews first, then the rest who ride (#254)
+        val crewRiders = crews.filter { it.real }.flatMap { it.riders }.map { it.lowercase() }.toSet()
+        val (mates, others) = choices.partition { it.lowercase() in crewRiders }
+        val row: @Composable (String) -> Unit = { r ->
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(r, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 asked.firstOrNull { it.rider == r }?.let {
@@ -75,6 +79,12 @@ fun LiveAlertsCard(openCrews: () -> Unit) {
                 ArrivalBell(r)
             }
         }
+        if (mates.isNotEmpty()) {
+            Text("YOUR CREWS", fontSize = 12.sp, color = Secondary, modifier = Modifier.padding(start = 12.dp, top = 4.dp))
+            mates.forEach { row(it) }
+            Text("OTHER RIDERS", fontSize = 12.sp, color = Secondary, modifier = Modifier.padding(start = 12.dp, top = 8.dp))
+        }
+        others.forEach { row(it) }
         Text(
             "Only you are told. It needs a destination set on the run. \"Today\" is once for each time, and ends at midnight. Your phone and watch share this list.",
             fontSize = 12.sp, color = Secondary, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
@@ -117,7 +127,40 @@ fun CrewsScreen(open: (String) -> Unit) {
             note?.let { Text(it, fontSize = 13.sp, color = Secondary) }
         }
         crews.forEach { crew -> section(crew, open) }
+        conditionsSection()
     }
+}
+
+/**
+ * Conditions alerts (dwp #139): per side, off or the lowest level to hear,
+ * as the bot tells its room.
+ */
+@Composable
+private fun conditionsSection() {
+    val p by LiveAlerts.prefs.collectAsState()
+    Text("CONDITIONS", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary, modifier = Modifier.padding(top = 16.dp))
+    LiveAlerts.conditionSides.forEach { (side, name) ->
+        Text(name, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
+        val picked = p.conditions[side]
+        val choices = listOf(Triple<String?, String, String>(null, "Off", "")) +
+            LiveAlerts.conditionLevels.map { (k, n, from) -> Triple<String?, String, String>(k, n, from) }
+        choices.forEach { (key, label, from) ->
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    LiveAlerts.update { it.copy(conditions = if (key == null) it.conditions - side else it.conditions + (side to key)) }
+                }.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                if (from.isNotEmpty()) Text(from, fontSize = 13.sp, color = Secondary, modifier = Modifier.padding(end = 8.dp))
+                Text(if (picked == key) "✓" else "", fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+    Text(
+        "Once as a run shapes up, at the level you pick or higher, and once when it drops off. Before 11:00 only a run that's already looking good.",
+        fontSize = 12.sp, color = Secondary,
+    )
 }
 
 /**
@@ -195,9 +238,38 @@ fun CrewNotifications(id: String) {
         notificationSwitch("Their messages from the water", current.messages) { LiveAlerts.setCrewFlags(crew, current.copy(messages = it)) }
         Text(if (riders.isEmpty()) crew.standsFor else riders, fontSize = 12.sp, color = Secondary)
         note?.let { Text(it, fontSize = 13.sp, color = Secondary) }
+        whichRuns(crew, current)
         notificationSwitch("When someone asks for help", current.help) { LiveAlerts.setCrewFlags(crew, current.copy(help = it)) }
         Text(helpNote(crew), fontSize = 12.sp, color = Secondary)
     }
+}
+
+/**
+ * Which runs a crew hears about (dwp #116): downwinds only, or any run, and
+ * of those every activity or the ones picked. A call for help never goes by it.
+ */
+@Composable
+private fun whichRuns(crew: LiveAlerts.Crew, current: LiveAlerts.Flags) {
+    val activities by RunPrefs.activities.collectAsState()
+    Text("WHICH RUNS", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary, modifier = Modifier.padding(top = 10.dp))
+    Toggle("Downwind runs only", current.downwindOnly) { LiveAlerts.setCrewFlags(crew, current.copy(downwindOnly = it)) }
+    val picked = current.activities.orEmpty()
+    Toggle("Every activity", picked.isEmpty()) { every ->
+        LiveAlerts.setCrewFlags(crew, current.copy(activities = if (every) null else activities.map { it.slug }))
+    }
+    if (picked.isNotEmpty()) {
+        activities.forEach { a ->
+            Toggle(a.name, a.slug in picked, indent = true) { on ->
+                val next = activities.map { it.slug }.filter { if (it == a.slug) on else it in picked }
+                // none picked would hear nothing: that's every activity
+                LiveAlerts.setCrewFlags(crew, current.copy(activities = next.ifEmpty { null }))
+            }
+        }
+    }
+    Text(
+        "Starts, finishes and messages only for these runs. Going says no activity, so it always comes through, and so does a call for help.",
+        fontSize = 12.sp, color = Secondary,
+    )
 }
 
 /**

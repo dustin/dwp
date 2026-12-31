@@ -36,6 +36,11 @@ final class LiveAlerts: ObservableObject {
         var ended = false
         var messages = false
         var help = true
+        /// Which runs it hears about (dwp #116): downwinds only (the default),
+        /// or any run; and of those only these activity slugs, nil for any.
+        /// Starts, finishes and messages go by them; a call for help never.
+        var downwindOnly = true
+        var activities: [String]? = nil
 
         /// Anything on.
         var on: Bool { going || started || ended || messages || help }
@@ -46,12 +51,14 @@ final class LiveAlerts: ObservableObject {
         // crew that had been told "notify" came back reading "ignore" while the
         // JSON in front of it said otherwise.
         init(going: Bool = false, started: Bool = false, ended: Bool = false, messages: Bool = false,
-             help: Bool = true) {
+             help: Bool = true, downwindOnly: Bool = true, activities: [String]? = nil) {
             self.going = going
             self.started = started
             self.ended = ended
             self.messages = messages
             self.help = help
+            self.downwindOnly = downwindOnly
+            self.activities = activities
         }
 
         init(from decoder: Decoder) throws {
@@ -61,8 +68,29 @@ final class LiveAlerts: ObservableObject {
             ended = try c.decodeIfPresent(Bool.self, forKey: .ended) ?? false
             messages = try c.decodeIfPresent(Bool.self, forKey: .messages) ?? false
             help = try c.decodeIfPresent(Bool.self, forKey: .help) ?? true
+            downwindOnly = try c.decodeIfPresent(Bool.self, forKey: .downwindOnly) ?? true
+            activities = try c.decodeIfPresent([String].self, forKey: .activities)
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case going, started, ended, messages, help, activities
+            case downwindOnly = "downwind_only"
+        }
+
+        /// "Downwinds", "Any run", or the activities picked.
+        var runsSummary: String {
+            if let activities, !activities.isEmpty {
+                return (downwindOnly ? "Downwind " : "") + activities.joined(separator: ", ")
+            }
+            return downwindOnly ? "Downwinds" : "Any run"
         }
     }
+
+    /// The conditions alert levels (dwp #139), as dwp-api names them, lowest first.
+    static let conditionLevels: [(key: String, name: String, from: String)] = [
+        ("consider", "Worth considering", "4/10+"), ("good", "Looking good", "7/10+"), ("really", "Really good", "10/10")]
+    /// The two sides the run rating rates.
+    static let conditionSides: [(key: String, name: String)] = [("kihei", "Kīhei"), ("ns", "North shore")]
 
     struct Prefs: Codable, Equatable {
         /// "Any registered user": what this device says for itself and for
@@ -76,9 +104,12 @@ final class LiveAlerts: ObservableObject {
         /// or its rider's devices): the server's list, with changes not yet
         /// sent laid over it.
         var asks: [Ask] = []
+        /// Conditions alerts (dwp #139): per side ("kihei", "ns"), the lowest
+        /// level to hear ("consider", "good", "really"); a side not here is off.
+        var conditions: [String: String] = [:]
 
         /// Anything to register for.
-        var on: Bool { registered.on || unregistered.on || !asks.isEmpty }
+        var on: Bool { registered.on || unregistered.on || !asks.isEmpty || !conditions.isEmpty }
         /// Following riders (the Riders choice applies; asks name their own rider).
         var follows: Bool { registered.on || unregistered.on }
 
@@ -102,6 +133,7 @@ final class LiveAlerts: ObservableObject {
             unregistered = (try? c.decodeIfPresent(Flags.self, forKey: .unregistered))
                 ?? Flags(going: guests, started: guests, ended: guests, messages: guests)
             asks = (try? c.decodeIfPresent([Ask].self, forKey: .asks)) ?? []  // older shapes: the server has them
+            conditions = (try? c.decodeIfPresent([String: String].self, forKey: .conditions)) ?? [:]
             // Help used to be one switch of its own, for every rider: it is
             // each crew's now, and a phone that had it off keeps it off in both.
             if let help = try once.decodeIfPresent(Bool.self, forKey: .help) {
@@ -110,7 +142,7 @@ final class LiveAlerts: ObservableObject {
             }
         }
 
-        enum CodingKeys: String, CodingKey { case registered, unregistered, asks }
+        enum CodingKeys: String, CodingKey { case registered, unregistered, asks, conditions }
 
         /// Read once, on the way up from a settings file this app used to write.
         enum Once: String, CodingKey { case going, started, ended, messages, guests, help }
@@ -145,11 +177,20 @@ final class LiveAlerts: ObservableObject {
         var messages: Bool?
         /// Nil from a server from before help was a crew's: it was on then.
         var help: Bool?
+        /// Which runs (dwp #116). Nil from an older server: it heard about every run.
+        var downwindOnly: Bool?
+        var activities: [String]?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name, riders, virtual, going, started, ended, messages, help, activities
+            case downwindOnly = "downwind_only"
+        }
 
         /// What this crew says, or nil before the list arrives.
         var flags: Flags? {
             guard let going, let started, let ended, let messages else { return nil }
-            return Flags(going: going, started: started, ended: ended, messages: messages, help: help ?? true)
+            return Flags(going: going, started: started, ended: ended, messages: messages, help: help ?? true,
+                         downwindOnly: downwindOnly ?? false, activities: activities)
         }
 
         /// A set of riders the device is in, as opposed to one that covers
@@ -352,6 +393,21 @@ final class LiveAlerts: ObservableObject {
     }
     #endif
 
+    /// The riders worth asking about, from runs/riders.csv (#254): those with
+    /// runs, never the anonymous rider or a test one. A file without a runs
+    /// column keeps everyone named.
+    static func ridersToAsk(_ csv: String) -> [String] {
+        let lines = csv.split(whereSeparator: \.isNewline).map { $0.split(separator: ",", omittingEmptySubsequences: false).map(String.init) }
+        guard let header = lines.first else { return [] }
+        let runs = header.firstIndex(of: "runs")
+        return lines.dropFirst().compactMap { row in
+            guard let name = row.first, !name.isEmpty, name != "anonymous",
+                  !["test-user", "testrider", "test-rider"].contains(where: name.hasPrefix) else { return nil }
+            if let runs, runs < row.count, (Int(row[runs]) ?? 0) == 0 { return nil }
+            return name
+        }
+    }
+
     func loadRiders() {
         Task {
             var req = URLRequest(url: Self.ridersURL)
@@ -359,9 +415,7 @@ final class LiveAlerts: ObservableObject {
             guard let (data, resp) = try? await URLSession.shared.data(for: req),
                   (resp as? HTTPURLResponse)?.statusCode == 200,
                   let text = String(data: data, encoding: .utf8) else { return }
-            let names = text.split(whereSeparator: \.isNewline).dropFirst()
-                .compactMap { $0.split(separator: ",", omittingEmptySubsequences: false).first.map(String.init) }
-                .filter { !$0.isEmpty }
+            let names = Self.ridersToAsk(text)
             guard !names.isEmpty else { return }
             riders = names.sorted()
             UserDefaults.standard.set(riders, forKey: "riders")
@@ -470,7 +524,8 @@ final class LiveAlerts: ObservableObject {
             crewsInFlight += 1
             patch(crew.id, f)
             let body = CrewFlags(key: id.publicKey, crew: crew.id, going: f.going, started: f.started,
-                                 ended: f.ended, messages: f.messages, help: f.help)
+                                 ended: f.ended, messages: f.messages, help: f.help,
+                                 downwindOnly: f.downwindOnly, activities: f.activities)
             Task {
                 let out = await crewList(AppAPI.app("crews/flags"), body: body)
                 crewsInFlight -= 1
@@ -507,6 +562,8 @@ final class LiveAlerts: ObservableObject {
             out.ended = f.ended
             out.messages = f.messages
             out.help = f.help
+            out.downwindOnly = f.downwindOnly
+            out.activities = f.activities
             return out
         })
     }
@@ -592,7 +649,7 @@ final class LiveAlerts: ObservableObject {
         #endif
         let req = PushRegistration(key: id.publicKey, platform: platform, app: Bundle.main.bundleIdentifier ?? "",
                                    token: want.token, registered: prefs.registered,
-                                   unregistered: prefs.unregistered, ask: changes)
+                                   unregistered: prefs.unregistered, conditions: prefs.conditions, ask: changes)
         guard let body = try? JSONEncoder().encode(req), let sig = try? id.key.signature(for: body) else { return }
         var r = URLRequest(url: Self.api)
         r.httpMethod = "POST"
@@ -637,6 +694,7 @@ private struct PushRegistration: Encodable {
     var token: String?
     var registered: LiveAlerts.Flags
     var unregistered: LiveAlerts.Flags
+    var conditions: [String: String]
     var ask: [LiveAlerts.Ask]
 
     func encode(to encoder: Encoder) throws {
@@ -655,12 +713,24 @@ private struct PushRegistration: Encodable {
         try c.encode(unregistered.messages, forKey: .unregisteredMessages)
         try c.encode(registered.help, forKey: .help)
         try c.encode(unregistered.help, forKey: .unregisteredHelp)
+        // which runs each of the two hears about (dwp #116); activities null: any
+        try c.encode(registered.downwindOnly, forKey: .downwindOnly)
+        try c.encode(registered.activities, forKey: .activities)
+        try c.encode(unregistered.downwindOnly, forKey: .unregisteredDownwindOnly)
+        try c.encode(unregistered.activities, forKey: .unregisteredActivities)
+        // every side, off when not picked (dwp #139)
+        var sides: [String: String] = [:]
+        for side in LiveAlerts.conditionSides { sides[side.key] = conditions[side.key] ?? "off" }
+        try c.encode(sides, forKey: .conditions)
         try c.encode(ask.map { AskChange(rider: $0.rider, minutes: $0.minutes, every: $0.every, day: $0.day) },
                      forKey: .ask)
     }
 
     enum CodingKeys: String, CodingKey {
-        case key, platform, app, token, help, ask
+        case key, platform, app, token, help, ask, activities, conditions
+        case downwindOnly = "downwind_only"
+        case unregisteredDownwindOnly = "unregistered_downwind_only"
+        case unregisteredActivities = "unregistered_activities"
         case going, started, ended, messages
         case unregisteredGoing = "unregistered_going"
         case unregisteredStarted = "unregistered_started"
@@ -700,6 +770,27 @@ struct CrewFlags: Encodable {
     var ended: Bool
     var messages: Bool
     var help: Bool
+    /// Which runs (dwp #116); activities null: any.
+    var downwindOnly: Bool
+    var activities: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case key, crew, going, started, ended, messages, help, activities
+        case downwindOnly = "downwind_only"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(key, forKey: .key)
+        try c.encode(crew, forKey: .crew)
+        try c.encode(going, forKey: .going)
+        try c.encode(started, forKey: .started)
+        try c.encode(ended, forKey: .ended)
+        try c.encode(messages, forKey: .messages)
+        try c.encode(help, forKey: .help)
+        try c.encode(downwindOnly, forKey: .downwindOnly)
+        try c.encode(activities, forKey: .activities)  // null, not left out: any activity
+    }
 }
 
 /// What POST /app/crews answers: the crews, and what the app keeps of them.

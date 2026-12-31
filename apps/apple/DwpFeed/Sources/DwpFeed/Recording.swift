@@ -722,6 +722,9 @@ public struct LiveBody: Codable, Sendable {
     /// Whether the run is a downwind (nil: left out, a downwind). Only
     /// downwinds get an automatic went.
     public var downwind: Bool?
+    /// The run's activity slug (dwp #116): crews hear about the activities
+    /// they picked (nil: left out, any).
+    public var activity: String?
     /// Fills another device's session of the same run (the phone, its
     /// watch's: dwp #149); nil: left out, its own.
     public var filler: Bool?
@@ -739,7 +742,7 @@ public struct LiveBody: Codable, Sendable {
     /// devices, and it stays off everyone else's maps (nil: a real run).
     public var test: Bool?
 
-    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, emoji, near, alive, downwind, filler, route, acks, got, pins, test }
+    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, emoji, near, alive, downwind, activity, filler, route, acks, got, pins, test }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -757,6 +760,7 @@ public struct LiveBody: Codable, Sendable {
         try c.encodeIfPresent(near, forKey: .near)
         try c.encodeIfPresent(alive, forKey: .alive)
         try c.encodeIfPresent(downwind, forKey: .downwind)
+        try c.encodeIfPresent(activity, forKey: .activity)
         try c.encodeIfPresent(filler, forKey: .filler)
         if let r = route { try c.encode(r, forKey: .route) }
         try c.encodeIfPresent(acks, forKey: .acks)
@@ -768,8 +772,9 @@ public struct LiveBody: Codable, Sendable {
     public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool,
                 messages: [LiveMessage] = [], foil: String? = nil, board: String? = nil,
                 destination: Destination? = nil, emoji: String? = nil, near: Double? = nil, alive: LiveAlive? = nil,
-                downwind: Bool? = nil, filler: Bool? = nil, route: LiveRoute?? = nil, acks: [String] = [], got: [String] = [],
-                pins: [Pin] = []) {
+                downwind: Bool? = nil, activity: String? = nil, filler: Bool? = nil, route: LiveRoute?? = nil,
+                acks: [String] = [], got: [String] = [], pins: [Pin] = []) {
+        self.activity = activity
         self.emoji = emoji
         self.pins = pins.isEmpty ? nil : pins
         self.route = route

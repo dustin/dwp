@@ -42,6 +42,20 @@ struct NotificationsView: View {
                 }
             }
             Section {
+                ForEach(LiveAlerts.conditionSides, id: \.key) { side in
+                    NavigationLink {
+                        ConditionsPick(side: side.key, name: side.name)
+                    } label: {
+                        LabeledContent(side.name, value: LiveAlerts.conditionLevels
+                            .first { $0.key == alerts.prefs.conditions[side.key] }?.name ?? "Off")
+                    }
+                }
+            } header: {
+                Text("Conditions")
+            } footer: {
+                Text("Once as a run shapes up, at the level you pick or higher, and once when it drops off. Before 11:00 only a run that's already looking good.")
+            }
+            Section {
                 NavigationLink {
                     NearlyThere()
                 } label: {
@@ -124,6 +138,7 @@ struct CrewNotifications: View {
                     }
                 }
             }
+            WhichRuns(crew: crew)
             Section {
                 Toggle("When someone asks for help", isOn: toggle(crew, \.help))
             } footer: {
@@ -168,25 +183,106 @@ struct CrewNotifications: View {
     }
 }
 
-/// "When they're nearly there" (#75): each rider with their own bell.
-private struct NearlyThere: View {
+/// Which runs a crew hears about (dwp #116): downwinds only, or any run, and
+/// of those any activity or the ones picked. Starts, finishes and messages go
+/// by it; a call for help never does.
+private struct WhichRuns: View {
     @ObservedObject private var alerts = LiveAlerts.shared
+    @ObservedObject private var choices = RunChoiceStore.shared
+    let crew: LiveAlerts.Crew
+
+    var body: some View {
+        let f = alerts.flags(crew)
+        Section {
+            Toggle("Downwind runs only", isOn: Binding(
+                get: { alerts.flags(crew).downwindOnly },
+                set: { v in change { $0.downwindOnly = v } }))
+            Toggle("Every activity", isOn: Binding(
+                get: { (alerts.flags(crew).activities ?? []).isEmpty },
+                set: { v in change { $0.activities = v ? nil : choices.activities.map(\.slug) } }))
+            if let picked = f.activities, !picked.isEmpty {
+                ForEach(choices.activities) { a in
+                    Button {
+                        change { f in
+                            var set = Set(f.activities ?? [])
+                            if set.contains(a.slug) { set.remove(a.slug) } else { set.insert(a.slug) }
+                            // none picked would hear nothing: that's every activity
+                            f.activities = set.isEmpty ? nil : choices.activities.map(\.slug).filter(set.contains)
+                        }
+                    } label: {
+                        HStack {
+                            Text(a.name).foregroundStyle(.primary)
+                            Spacer()
+                            if picked.contains(a.slug) { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Which runs")
+        } footer: {
+            Text("Starts, finishes and messages only for these runs. Going says no activity, so it always comes through, and so does a call for help.")
+        }
+    }
+
+    private func change(_ edit: (inout LiveAlerts.Flags) -> Void) {
+        var f = alerts.flags(crew)
+        edit(&f)
+        alerts.setCrewFlags(crew, f)
+    }
+}
+
+/// One side's conditions alerts (dwp #139): off, or the lowest level to hear.
+private struct ConditionsPick: View {
+    @ObservedObject private var alerts = LiveAlerts.shared
+    let side: String
+    let name: String
 
     var body: some View {
         List {
             Section {
-                ForEach(alerts.askChoices, id: \.self) { r in
-                    HStack {
-                        Text(r)
-                        Spacer()
-                        if let a = alerts.ask(r) {
-                            Text(ArrivalBell.label(a)).font(.subheadline).foregroundStyle(.tint)
-                        }
-                        ArrivalBell(rider: r)
-                    }
-                }
+                row(nil, "Off", "")
+                ForEach(LiveAlerts.conditionLevels, id: \.key) { l in row(l.key, l.name, l.from) }
             } header: {
-                Text("Tell me when they're close")
+                Text("\(name), tell me at")
+            } footer: {
+                Text("The same run rating the conditions pages show. A higher level is told too.")
+            }
+        }
+        .navigationTitle(name)
+    }
+
+    private func row(_ key: String?, _ label: String, _ from: String) -> some View {
+        Button {
+            alerts.prefs.conditions[side] = key
+        } label: {
+            HStack {
+                Text(label).foregroundStyle(.primary)
+                Spacer()
+                if !from.isEmpty { Text(from).foregroundStyle(.secondary) }
+                if alerts.prefs.conditions[side] == key { Image(systemName: "checkmark").foregroundStyle(.tint) }
+            }
+        }
+    }
+}
+
+/// "When they're nearly there" (#75): each rider with their own bell. The
+/// riders in this device's crews first, then the rest who ride (#254).
+private struct NearlyThere: View {
+    @ObservedObject private var alerts = LiveAlerts.shared
+
+    var body: some View {
+        let crew = alerts.crewRiders
+        let mates = alerts.askChoices.filter { crew.contains($0.lowercased()) }
+        let others = alerts.askChoices.filter { !crew.contains($0.lowercased()) }
+        List {
+            if !mates.isEmpty {
+                Section("Your crews") { ForEach(mates, id: \.self) { rider($0) } }
+            }
+            Section {
+                ForEach(others, id: \.self) { rider($0) }
+            } header: {
+                Text(mates.isEmpty ? "Tell me when they're close" : "Other riders")
             } footer: {
                 Text("Only you are told. It needs a destination set on the run. \"Today\" is once for each time, and ends at midnight. Your phone and watch share this list.")
             }
@@ -195,6 +291,17 @@ private struct NearlyThere: View {
         .onAppear {
             alerts.loadCrews()
             alerts.loadRiders()
+        }
+    }
+
+    private func rider(_ r: String) -> some View {
+        HStack {
+            Text(r)
+            Spacer()
+            if let a = alerts.ask(r) {
+                Text(ArrivalBell.label(a)).font(.subheadline).foregroundStyle(.tint)
+            }
+            ArrivalBell(rider: r)
         }
     }
 }
