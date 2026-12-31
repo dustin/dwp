@@ -194,7 +194,7 @@ object LiveAlerts {
         /** What this crew says, or null before the list arrives. */
         val flags: Flags?
             get() = if (going != null && started != null && ended != null && messages != null) {
-                Flags(going, started, ended, messages, help ?: true, downwindOnly ?: false, activities)
+                Flags(going, started, ended, messages, help ?: true, downwindOnly ?: true, activities)
             } else {
                 null
             }

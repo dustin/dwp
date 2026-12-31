@@ -190,7 +190,7 @@ final class LiveAlerts: ObservableObject {
         var flags: Flags? {
             guard let going, let started, let ended, let messages else { return nil }
             return Flags(going: going, started: started, ended: ended, messages: messages, help: help ?? true,
-                         downwindOnly: downwindOnly ?? false, activities: activities)
+                         downwindOnly: downwindOnly ?? true, activities: activities)
         }
 
         /// A set of riders the device is in, as opposed to one that covers
