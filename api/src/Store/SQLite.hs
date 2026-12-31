@@ -96,7 +96,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   SetBan who till -> writing db \c -> Live.setBan c who till
   PushDue now -> reading db \c -> Push.pushDue c now
   NextPushDue now -> reading db \c -> Push.nextPushDue c now
-  PushDevices -> reading db Push.pushDevices
+  PushDevices now -> reading db \c -> Push.pushDevices c now
   DropDevice who token -> writing db \c -> Push.dropDevice c who token
   FireArrival who rider minutes day -> writing db \c -> Push.fireArrival c who rider minutes day
   MarkPushed n sent now -> writing db \c -> Push.markPushed c n sent now

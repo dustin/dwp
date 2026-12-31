@@ -137,6 +137,8 @@ data PushDevice = PushDevice
   , own          :: Maybe Rider
   , asks         :: [AskRow]
   , crews        :: [Member]
+    -- | Whether this device's rider is sharing a run live right now.
+  , liveRun      :: Bool
   }
 
 -- | A push_asks row: a today-only ask (day) is used once fired.
@@ -152,6 +154,12 @@ data AskRow = AskRow {rider :: Rider, minutes :: Int, day :: Maybe Day, fired ::
 -- A quiet rider's news goes out as a guest's would, through the unregistered
 -- crew: their call for help too, which that crew's help (on unless turned
 -- off) lets through.
+--
+-- One more holds back (dwp #249): a quick message that isn't a call for help,
+-- from a crew-mate of a rider who is out sharing a run live. That rider's app
+-- is given the message with every batch anyway ("Live.Feed" 'crewFor'), and a
+-- banner sitting over the run's own message page only gets in its way. A call
+-- for help, and the message after one, go out whatever.
 wants :: Notice -> PushDevice -> Bool
 wants n d
   -- a test run's messages go to the rider's other devices only; the rest of it to no one
@@ -159,6 +167,7 @@ wants n d
       Said {} -> d.own == Just s.rider && d.device /= s.device
       _       -> False
   | d.own == Just rider || d.device == whose = False
+  | heldCrewMate = False
   | Arriving _ minutes _ day <- n.about = any (asked minutes day) d.asks
   | otherwise = heard
   where
@@ -169,6 +178,13 @@ wants n d
     heard = (says n.about everyone <> crew) == Notify
     everyone = if unknown then d.unregistered else d.registered
     crew = foldr (<>) Ignore [says n.about m.flags | m <- d.crews, covered rider m]
+    -- dwp #249: the message this device is already given with its next batch.
+    -- "Live.Feed" 'crewFor' says which senders those are, down to the same
+    -- crew-mates 'mates' picks out, so holding one here holds a duplicate.
+    heldCrewMate = case n.about of
+      Said _ m False | not m.urgent -> d.liveRun && mates rider
+      _ -> False
+    mates r = any (covered r) d.crews
     -- the unregistered crew: a quiet rider, or one under a made-up name
     unknown = n.quiet || rider == guestName whose
     asked minutes day a = a.rider == rider && a.minutes == minutes && maybe True (\d' -> d' == day && isNothing a.fired) a.day

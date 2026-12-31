@@ -193,8 +193,8 @@ data Store :: Effect where
   PushDue :: Timestamp -> Store m [Notice]
   -- | When something in the log comes due by the clock alone.
   NextPushDue :: Timestamp -> Store m (Maybe Timestamp)
-  -- | Every device registered for push.
-  PushDevices :: Store m [PushDevice]
+  -- | Every device registered for push, as of a time.
+  PushDevices :: Timestamp -> Store m [PushDevice]
   -- | A device whose token the push service says is gone.
   DropDevice :: Device -> Text -> Store m ()
   -- | A today-only arriving ask (that rider and time), used.

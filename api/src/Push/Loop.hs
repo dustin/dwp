@@ -55,7 +55,7 @@ pushTick send t = do
   pure done
   where
     deliver n = do
-      devices <- filter (wants n) <$> pushDevices
+      devices <- filter (wants n) <$> pushDevices t
       length . filter (== Delivered) <$> traverse (one n (alert n)) devices
     one n msg d = do
       r <- send d.device d.target msg
@@ -73,7 +73,7 @@ pushTick send t = do
 holdTick :: (Store :> es, IOE :> es) => Timestamp -> Eff es [(Alert, Int)]
 holdTick t = do
   due <- pushDue t
-  devices <- pushDevices
+  devices <- pushDevices t
   for_ due \n -> markPushed n 0 t
   pure [(alert n, reach devices n) | n <- due, not n.skip]
 
@@ -136,7 +136,8 @@ pushLoop send waker off = do
         Right done -> do
           for_ done \(n, k) -> when (k > 0) $ logInfoL ["push ", n.kind, " ", T.take 8 n.session, " to ", tshow k, " devices"]
           when (any (\(n, _) -> n.skip) done) do
-            back <- heldBack <$> pushDevices <*> pure done
+            held <- timestamp <$> now
+            back <- heldBack <$> pushDevices held <*> pure done
             unless (null back) $ Bus.send \i -> HeldMsg i (map (heldJson "held") back)
         Left e -> logErrorL ["push tick failed: ", tshow e]
       trySync (tellExports send) >>= \case

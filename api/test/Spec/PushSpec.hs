@@ -120,6 +120,26 @@ spec = do
       live w secretA [-60] [("test", Bool True), ("messages", toJSONList [object ["id" .= ("m1-00000000" :: Text), "t" .= epoch (-30), "text" .= ("Need help" :: Text), "urgent" .= True]])]
       map (\(d, a) -> (d, a.title)) <$> sending w (later 1 now0) `shouldReturn` [(deviceFor secretB, "Test: walter: Need help")]
 
+    it "holds a crew-mate's quick message on a device that is out live itself (#249)" do
+      w <- newWorld
+      link w secretA "walter"
+      link w secretB "jeff"
+      -- the crew they are both in, each hearing the other's messages
+      crew w "maui" [("walter", talking), ("jeff", talking)]
+      -- jeff is out on the water, sharing this run live
+      register w secretB [("started", Bool False), ("ended", Bool False)]
+      live w secretB [-60, -30] []
+      -- walter, his crew-mate, says something that isn't a call for help, then one that is
+      let msg i t text urgent = object ["id" .= (i :: Text), "t" .= epoch t, "text" .= (text :: Text), "urgent" .= urgent]
+      liveAs w secretA "s2-00000000" [-60]
+        [("messages", toJSONList [msg "m8-00000000" (-45) "Going to be a while" False, needHelp])]
+      -- a device nobody is out live on hears both
+      register w fan [("started", Bool False), ("ended", Bool False), ("messages", Bool True)]
+      map (\(d, a) -> (d, a.title)) <$> sending w (later 1 now0)
+        `shouldReturn` [ (deviceFor fan, "walter: Going to be a while")
+                       , (deviceFor secretB, "walter: Need help")
+                       , (deviceFor fan, "walter: Need help") ]
+
   describe "crews" do
     it "tells the crew about each other's runs, never their own" do
       w <- newWorld
@@ -232,10 +252,10 @@ spec = do
       at ["arriving"] (jsonBody r) `shouldBe` Just (toJSONList [dustin [20, 10]])
       r2 <- signedPost w secretB "/app/push" target
       at ["arriving"] (jsonBody r2) `shouldBe` Just (toJSONList [dustin [20, 10]])
-      map (\d -> length d.asks) <$> runIn w pushDevices `shouldReturn` [2, 2]
+      map (\d -> length d.asks) <$> runIn w (pushDevices now0) `shouldReturn` [2, 2]
       r3 <- signedPost w secretB "/app/push" (target <> [("ask", asking [])])
       at ["arriving"] (jsonBody r3) `shouldBe` Just (toJSONList ([] :: [Value]))
-      map (\d -> length d.asks) <$> runIn w pushDevices `shouldReturn` [0, 0]
+      map (\d -> length d.asks) <$> runIn w (pushDevices now0) `shouldReturn` [0, 0]
 
   describe "devices" do
     it "drops a device whose token is gone" do
@@ -245,7 +265,7 @@ spec = do
       live w secretA [-60] []
       observeOnce w
       void (runIn w (pushTick (\_ _ _ -> pure Gone) now0))
-      length <$> runIn w pushDevices `shouldReturn` 0
+      length <$> runIn w (pushDevices now0) `shouldReturn` 0
 
     it "tells a finished export's device, once" do
       w <- newWorld
@@ -348,6 +368,10 @@ needHelp = object ["id" .= ("m1-00000000" :: Text), "t" .= epoch (-30), "text" .
 silent :: (Notify, Notify, Notify, Notify)
 silent = (Ignore, Ignore, Ignore, Ignore)
 
+-- | A membership that hears the quick messages and nothing else.
+talking :: (Notify, Notify, Notify, Notify)
+talking = (Ignore, Ignore, Ignore, Notify)
+
 -- | A crew in the log, as it would be made by hand: an id and a name, and for
 -- each rider in it the four kinds *they* want to hear about (going, start,
 -- end, messages). Each rider says their own piece; the crew says nothing.
@@ -373,8 +397,13 @@ register w s fields = void $ signedPost w s "/app/push" $
 
 -- | Points at seconds from t0, in one session at Maliko.
 live :: World -> ByteString -> [Double] -> [(Text, Value)] -> IO ()
-live w s ts extra = void $ signedPost w s "/app/live" $
-  [ ("session", "s1-00000000"), ("spot", "maliko"), ("started", "2026-12-01T09:50:00-10:00")
+live w s ts extra = liveAs w s "s1-00000000" ts extra
+
+-- | 'live', for a session with a name of its own: the log keys a session by
+-- its id alone, so two riders live at once can't share one.
+liveAs :: World -> ByteString -> Text -> [Double] -> [(Text, Value)] -> IO ()
+liveAs w s sid ts extra = void $ signedPost w s "/app/live" $
+  [ ("session", String sid), ("spot", "maliko"), ("started", "2026-12-01T09:50:00-10:00")
   , ("points", toJSONList [object ["t" .= epoch dt, "lat" .= (20.9 :: Double), "lon" .= (-156.2 :: Double)] | dt <- ts]) ] <> extra
 
 -- | Walter's plan for 14:00 at Kīhei today.

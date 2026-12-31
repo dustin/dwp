@@ -388,22 +388,24 @@ nextPushDue c now = do
 
 -- * Who hears it
 
--- | Every registered device, with its rider, its group's arriving asks, and
--- what its rider says in the crews it is in.
-pushDevices :: Conn -> IO [PushDevice]
-pushDevices c = do
+-- | Every registered device, with its rider, its group's arriving asks, what
+-- its rider says in the crews it is in, and whether that rider is out sharing
+-- a run live now (dwp #249).
+pushDevices :: Conn -> Timestamp -> IO [PushDevice]
+pushDevices c now = do
   asks <- M.fromListWith (flip (<>)) . map (\r -> (col "device" r :: Device, [askOf r])) <$> query c "SELECT * FROM push_asks" []
   members <- memberRows c
+  live <- liveRunners c now
   rows <- query c "SELECT d.*, p.rider AS own FROM push_devices d LEFT JOIN devices p USING (device)" []
   catMaybes <$> for rows \r -> do
     devices <- group c (col "device" r)
-    pure (deviceOf (concatMap (\d -> M.findWithDefault [] d asks) devices) members r)
+    pure (deviceOf live (concatMap (\d -> M.findWithDefault [] d asks) devices) members r)
   where
     askOf r = AskRow {rider = col "rider" r, minutes = col "minutes" r, day = col "day" r >>= dayOf, fired = col "fired" r >>= dayOf}
     -- one crew's four, by the columns they're kept in
     flagsOf go st en me he r =
       Flags (asNotify (col go r)) (asNotify (col st r)) (asNotify (col en r)) (asNotify (col me r)) (asNotify he)
-    deviceOf asks cs r = do
+    deviceOf live asks cs r = do
       platform <- parsePlatform (col "platform" r)
       let own = col "own" r :: Maybe Rider
       pure PushDevice
@@ -415,7 +417,17 @@ pushDevices c = do
                                  (fromMaybe (col "help" r) (col "unregistered_help" r)) r
         , own
         , asks
-        , crews = memberships own cs }
+        , crews = memberships own cs
+          -- a device with no rider of its own is out on no run of its own
+        , liveRun = maybe False (`elem` live) own }
+
+-- | The riders sharing a run live right now: a session that hasn't ended and
+-- has been heard from within 'active'. A replay is not a run anyone is out on.
+liveRunners :: Conn -> Timestamp -> IO [Rider]
+liveRunners c now =
+  map (col "rider") <$> query c
+    "SELECT DISTINCT rider FROM live_sessions WHERE replay_of IS NULL AND ended IS NULL AND last >= ?"
+    [toField (later (negate active) now)]
 
 -- | A token the push service says is gone.
 dropDevice :: Conn -> Device -> Text -> IO ()
