@@ -317,23 +317,34 @@ public enum ImportStats {
     }
 
     /// Best km: the fastest span back to the last point at least 1000 m
-    /// before each point; nil when the run never covers a kilometer.
+    /// before each point, with no GPS jump in it (a step over 50 m + 30 m/s
+    /// of its time, dwp #246); nil when the run never covers a kilometer.
     static func bestKm(_ real: [RP]) -> Double? {
         let pts = real.filter { $0.distance != nil }
         guard pts.contains(where: { $0.distance! >= 1000 }) else { return nil }
-        var latest: [Double: Double] = [:]
-        for p in pts { latest[p.distance!] = max(latest[p.distance!] ?? p.tsi, p.tsi) }
+        // jumps[k]: how many jumps came before point k
+        var jumps = [0]
+        for k in pts.indices.dropFirst() {
+            let step: Double = pts[k].distance! - pts[k - 1].distance!
+            let most: Double = 50 + 30 * (pts[k].tsi - pts[k - 1].tsi)
+            jumps.append(jumps[k - 1] + (step > most ? 1 : 0))
+        }
+        // each distance once, with its latest time and the jumps before it
+        var latest: [Double: (tsi: Double, jumps: Int)] = [:]
+        for (k, p) in pts.enumerated() where latest[p.distance!].map({ p.tsi >= $0.tsi }) ?? true {
+            latest[p.distance!] = (p.tsi, jumps[k])
+        }
         let starts = latest.sorted { $0.key < $1.key }
         let ds = starts.map(\.key)
         var best: Double?
-        for e in pts {
+        for (k, e) in pts.enumerated() {
             let target = e.distance! - 1000
             var lo = 0, hi = ds.count
             while lo < hi { let m = (lo + hi) / 2; if ds[m] <= target { lo = m + 1 } else { hi = m } }
             if lo == 0 { continue }
-            let (sd, st) = (starts[lo - 1].key, starts[lo - 1].value)
-            if e.tsi > st {
-                let v = 3.6 * (e.distance! - sd) / (e.tsi - st)
+            let (sd, s) = (starts[lo - 1].key, starts[lo - 1].value)
+            if e.tsi > s.tsi && jumps[k] == s.jumps {
+                let v = 3.6 * (e.distance! - sd) / (e.tsi - s.tsi)
                 best = max(best ?? v, v)
             }
         }

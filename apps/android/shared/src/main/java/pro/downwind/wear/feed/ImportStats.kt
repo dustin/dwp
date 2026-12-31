@@ -328,15 +328,27 @@ object ImportStats {
     }
 
     /** Best km: the fastest span back to the last point at least 1000 m
-     *  before each point; null when the run never covers a kilometer. */
+     *  before each point, with no GPS jump in it (a step over 50 m + 30 m/s
+     *  of its time, dwp #246); null when the run never covers a kilometer. */
     private fun bestKm(real: List<RP>): Double? {
         val pts = real.filter { it.distance != null }
         if (pts.none { it.distance!! >= 1000 }) return null
-        // starts: each distance once, with its latest time
-        val starts = pts.groupBy { it.distance!! }.map { (d, ps) -> d to ps.maxOf { it.tsi } }.sortedBy { it.first }
+        // jumps[k]: how many jumps came before point k
+        val jumps = IntArray(pts.size)
+        for (k in 1 until pts.size) {
+            val step = pts[k].distance!! - pts[k - 1].distance!!
+            jumps[k] = jumps[k - 1] + if (step > 50 + 30 * (pts[k].tsi - pts[k - 1].tsi)) 1 else 0
+        }
+        // starts: each distance once, with its latest time and the jumps before it
+        val latest = HashMap<Double, Pair<Double, Int>>()
+        pts.forEachIndexed { k, p ->
+            val was = latest[p.distance!!]
+            if (was == null || p.tsi >= was.first) latest[p.distance] = p.tsi to jumps[k]
+        }
+        val starts = latest.entries.map { Triple(it.key, it.value.first, it.value.second) }.sortedBy { it.first }
         val ds = starts.map { it.first }.toDoubleArray()
         var best: Double? = null
-        for (e in pts) {
+        pts.forEachIndexed { k, e ->
             val target = e.distance!! - 1000
             // the greatest start distance <= target
             var lo = 0
@@ -345,11 +357,11 @@ object ImportStats {
                 val m = (lo + hi) ushr 1
                 if (ds[m] <= target) lo = m + 1 else hi = m
             }
-            if (lo == 0) continue
-            val (sd, st) = starts[lo - 1]
-            if (e.tsi > st) {
+            if (lo == 0) return@forEachIndexed
+            val (sd, st, sj) = starts[lo - 1]
+            if (e.tsi > st && jumps[k] == sj) {
                 val v = 3.6 * (e.distance - sd) / (e.tsi - st)
-                best = if (best == null) v else max(best, v)
+                best = best?.let { max(it, v) } ?: v
             }
         }
         return best

@@ -372,3 +372,28 @@ class FoilIslandsCaseTest(DbTest):
                                  (e["foil_s"], e["foil_m"], e["longest_up_m"], e["paddle_ups"]))
                 longest = max(e["islands"], key=lambda s: s[1] - s[0])
                 self.assertEqual([got["ls"], got["le"]], longest)
+
+
+class BestKmCaseTest(DbTest):
+    """testcases/best-km.json against run-stats.sql (dwp #246): the same
+    cases web/tests/shared-cases-test.mjs runs on fastest-km.js."""
+
+    def test_cases(self):
+        with open(os.path.join(CASES, "best-km.json")) as f:
+            doc = json.load(f)
+        self.assertEqual(doc["rule"], {"km_m": 1000, "jump_m": 50, "jump_mps": 30})
+        for i, case in enumerate(doc["cases"]):
+            with self.subTest(case["name"]):
+                dwid = f"00000000-0000-0000-0002-{i:012d}"
+                self.sql(f"insert into dwlist (id, rider) values ('{dwid}', 'd');")
+                vals = ",\n".join(f"({T0 + t}, to_timestamp({T0 + t}), {LAND[0]}, {LAND[1]}, 10, {m}, '{dwid}')"
+                                  for t, m in case["points"])
+                self.sql(f"insert into dws (tsi, ts, lat, lon, speed, distance, dwid) values {vals};")
+                with mock.patch.object(dwp_publish, "duckdb", return_value=[]):
+                    sql = dwp_publish.run_stats_sql([dwid])
+                self.sql(sql)
+                got = self.sql(f"select max_speed_1k as v from dwlist where id = '{dwid}';")[0]["v"]
+                if case["expect_kmh"] is None:
+                    self.assertIsNone(got)
+                else:
+                    self.assertAlmostEqual(got, case["expect_kmh"], places=5)

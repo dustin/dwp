@@ -291,9 +291,9 @@ TABLES = [
     # The speed maps are the same three under heatmap/fastest/ (and
     # runs/rider=<rider>/heatmap/fastest/), counting only each run's
     # best km: from each point back to the latest one at least 1000 m
-    # before it, the fastest of those spans (distance over time), as
-    # db/run-stats.sql (max_speed_1k) and web/lib/components/fastest-km.js
-    # find it.
+    # before it, the fastest of those spans (distance over time) with no
+    # GPS jump in it, as db/run-stats.sql (max_speed_1k) and
+    # web/lib/components/fastest-km.js find it.
     Heatmap("heatmap", f"""(
         with p as (
           select l.rider, coalesce(r.hub, true) as hub, {REGION_SLUG_SQL.format("l.region")} as region,
@@ -306,13 +306,26 @@ TABLES = [
             and l.downwind and not x.synthetic and x.lat is not null
           window w as (partition by x.dwid order by x.ts)
         ),
+        pj0 as (
+          select dwid, tsi, distance,
+                 distance - lag(distance) over w > 50 + 30 * (tsi - lag(tsi) over w) as jump
+          from p
+          where tsi is not null and distance is not null
+          window w as (partition by dwid order by tsi, distance)
+        ),
+        pj as (
+          select dwid, tsi, distance,
+                 count(*) filter (where jump) over (partition by dwid order by tsi, distance
+                   rows between unbounded preceding and current row) as jumps
+          from pj0
+        ),
         starts as (
-          select dwid, distance, max(tsi) as tsi from p group by dwid, distance
+          select dwid, distance, max(tsi) as tsi, arg_max(jumps, tsi) as jumps from pj group by dwid, distance
         ),
         s as (
           select e.dwid, arg_max([b.tsi, e.tsi], (e.distance - b.distance) / (e.tsi - b.tsi)) as seg
-          from p e asof join starts b on b.dwid = e.dwid and b.distance <= e.distance - 1000
-          where e.tsi > b.tsi
+          from pj e asof join starts b on b.dwid = e.dwid and b.distance <= e.distance - 1000
+          where e.tsi > b.tsi and e.jumps = b.jumps
           group by e.dwid
         ),
         q as (

@@ -241,32 +241,40 @@ WHERE l.id = x.dwid;
 -- the published track (the map's highlight, the segment table's Best km).
 -- Synthesized points (synth_points) say nothing about how fast anyone went.
 -- Of several points at one distance (stopped), the start takes the last.
--- Null when the run never covers a kilometer.
+-- A span with a GPS jump in it doesn't count (dwp #246): a step from one
+-- point to the next covering more than 50 m + 30 m/s of its time, hundreds
+-- of meters in a second or two, which nobody on the water covers (jumps is
+-- how many came before each point).
+-- Null when the run never covers a kilometer (e.g. trimmed) or every one
+-- has a jump in it, so a tracked run starts from null.
+UPDATE dwlist AS l
+SET    max_speed_1k = null
+WHERE  list_contains(getvariable('restat_ids'), l.id)
+  AND  EXISTS (select 1 from restat_points p where p.dwid = l.id);
+
 UPDATE dwlist AS l
 SET    max_speed_1k = x.best
-FROM   (with pts as (
-          select dwid, tsi, distance from restat_points
+FROM   (with p as (
+          select dwid, tsi, distance,
+                 distance - lag(distance) over w > 50 + 30 * (tsi - lag(tsi) over w) as jump
+          from restat_points
           where not synthetic and tsi is not null and distance is not null
+          window w as (partition by dwid order by tsi, distance)
+        ), pts as (
+          select dwid, tsi, distance,
+                 count(*) filter (where jump) over (partition by dwid order by tsi, distance
+                   rows between unbounded preceding and current row) as jumps
+          from p
         ), starts as (
-          select dwid, distance, max(tsi) as tsi from pts group by dwid, distance
+          select dwid, distance, max(tsi) as tsi, arg_max(jumps, tsi) as jumps from pts group by dwid, distance
         )
         select e.dwid, max(3.6 * (e.distance - s.distance) / (e.tsi - s.tsi)) as best
           from pts e
           asof join starts s on s.dwid = e.dwid and s.distance <= e.distance - 1000
-         where e.tsi > s.tsi
+         where e.tsi > s.tsi and e.jumps = s.jumps
          group by e.dwid
         ) x
 WHERE l.id = x.dwid;
-
--- A tracked run that no longer covers a kilometer (e.g. trimmed) has no
--- best km.
-UPDATE dwlist AS l
-SET    max_speed_1k = null
-WHERE  list_contains(getvariable('restat_ids'), l.id)
-  AND  EXISTS (select 1 from restat_points p where p.dwid = l.id)
-  AND  NOT EXISTS (
-         select 1 from restat_points p
-          where p.dwid = l.id and not p.synthetic and p.distance >= 1000);
 
 -- Debounced on/off-foil islands, shared by the four blocks below.
 -- raw_islands: alternating fast/slow runs from speed > 11.

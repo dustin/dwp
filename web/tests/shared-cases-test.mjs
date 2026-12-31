@@ -29,6 +29,18 @@ for (const c of doc.cases) {
 }
 console.log(`ok: ${doc.cases.length} foil-islands cases`);
 
+// Best km (dwp #246): fastest-km.js against testcases/best-km.json, as
+// db/test_sql.py runs run-stats.sql on them.
+const { fastestKm, JUMP_M, JUMP_MPS } = await component('fastest-km.js');
+const bk = JSON.parse(fs.readFileSync(path.join(CASES, 'best-km.json'), 'utf8'));
+assert.deepEqual(bk.rule, { km_m: 1000, jump_m: JUMP_M, jump_mps: JUMP_MPS });
+for (const c of bk.cases) {
+  const got = fastestKm(c.points.map(([t, distance]) => ({ tsi: T0 / 1000 + t, ts: new Date(T0 + t * 1000), distance })));
+  if (c.expect_kmh == null) assert.equal(got, null, c.name);
+  else assert(Math.abs(got?.kmh - c.expect_kmh) < 1e-5, `${c.name}: ${got?.kmh} != ${c.expect_kmh}`);
+}
+console.log(`ok: ${bk.cases.length} best-km cases`);
+
 const wind = JSON.parse(fs.readFileSync(path.join(CASES, 'wind-at.json'), 'utf8'));
 assert.deepEqual(wind.rule, {max_gap_s: MAX_WIND_GAP_MS / 1000, held_exact_s: HELD_EXACT_MS / 1000});
 const rows = wind.readings.map(([t, wavg, wgust, wlull, wdir]) => ({ts: new Date(t * 1000), wavg, wgust, wlull, wdir}));
