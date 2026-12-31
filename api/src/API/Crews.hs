@@ -19,6 +19,15 @@ module API.Crews
   , CrewRow (..)
   , Member (..)
   , MemberRow (..)
+    -- * Which runs a crew hears about
+  , Runs (..)
+  , downwindRuns
+  , counts
+  , runsText
+  , runsOf
+  , activitiesJson
+  , runsJson
+  , parseRuns
     -- * Who a crew speaks for
   , covered
   , memberships
@@ -42,17 +51,22 @@ module API.Crews
   , rosterRiders
   ) where
 
-import           API.Check       (Check, asText, field, has, isTrue, orRefuse, refuse)
+import           API.Check       (Check, asList, asText, field, has, isTrue, keep, orRefuse,
+                                  refuse)
 import           API.Types       (Notify (..), Rider (..), notifyText)
-import           Data.Aeson      (FromJSON (..), Object, ToJSON (..), Value (..), object,
-                                  (.=))
-import           Data.Aeson.Types (typeMismatch)
+import           Control.Monad   ((>=>))
+import           Data.Aeson      (FromJSON (..), Object, ToJSON (..), Value (..), decodeStrict,
+                                  encode, object, (.=))
+import           Data.Aeson.Types (Pair, typeMismatch)
+import qualified Data.ByteString.Lazy as LBS
+import           Data.Char       (isAsciiLower, isDigit)
 import qualified Data.Map.Strict as M
 import qualified Data.Set        as Set
 import           Data.Maybe      (fromMaybe)
 import           Data.Set        (Set)
 import           Data.Text       (Text)
 import qualified Data.Text       as T
+import qualified Data.Text.Encoding as TE
 import           Data.UUID       (UUID, fromText, nil, toText)
 
 -- | A crew's body is small: a crew and five flags.
@@ -98,6 +112,7 @@ data Member = Member
   { crew    :: CrewId -- ^ which crew, by its id rather than its name
   , members :: Set Rider -- ^ everyone in the crew
   , flags   :: Flags
+  , runs    :: Runs -- ^ which of their runs it hears about (dwp #116)
   }
 
 -- | A crews row, as the sync sends it. The id is what 'crew_members' points
@@ -121,6 +136,7 @@ data MemberRow = MemberRow
   , ended    :: Notify
   , messages :: Notify
   , help     :: Notify
+  , runs     :: Runs
   }
 
 -- | To the sync, which keeps the flags as the log does — 'ignore' or
@@ -131,7 +147,83 @@ instance ToJSON MemberRow where
   toJSON m = object
     [ "crew" .= m.crew, "rider" .= m.rider, "going" .= notifyText m.going
     , "started" .= notifyText m.started, "ended" .= notifyText m.ended
-    , "messages" .= notifyText m.messages, "help" .= notifyText m.help ]
+    , "messages" .= notifyText m.messages, "help" .= notifyText m.help
+    , "runs" .= runsText m.runs, "activities" .= fmap Set.toList m.runs.activities ]
+
+-- * Which runs a crew hears about
+
+-- | Which of its riders' runs a crew hears about (dwp #116): downwinds only,
+-- or any run, and of those only some activities, or any. It narrows starts,
+-- finishes, new destinations and quick messages; never a call for help or
+-- the message after one, and never a plan, which says no activity.
+--
+-- A run whose app said nothing of being a downwind counts as one, as the
+-- went count has it; one whose app said no activity is any activity's, so
+-- an older app's runs are still heard.
+data Runs = Runs
+  { downwindOnly :: Bool
+  , activities   :: Maybe (Set Text) -- ^ activity slugs (sup_foil, wing, …); Nothing: any
+  }
+  deriving stock (Eq, Show)
+
+-- | What a crew hears about until its rider says otherwise: downwinds of any
+-- kind (Dustin 2026-12-30), the existing crews too.
+downwindRuns :: Runs
+downwindRuns = Runs {downwindOnly = True, activities = Nothing}
+
+-- | Whether a run (whether it's a downwind, and its activity, as its app
+-- said them) is one these runs take in.
+counts :: Runs -> Maybe Bool -> Maybe Text -> Bool
+counts rs downwind activity = downwindOk && activityOk
+  where
+    downwindOk = not rs.downwindOnly || downwind /= Just False
+    activityOk = case (rs.activities, activity) of
+      (Just as, Just a) -> Set.member a as
+      _                 -> True
+
+-- | As the log and the warehouse keep the downwind half: @downwind@ or @all@.
+runsText :: Runs -> Text
+runsText rs = if rs.downwindOnly then "downwind" else "all"
+
+-- | The activities half as the log keeps it: a JSON list, or null for any.
+activitiesJson :: Runs -> Maybe Text
+activitiesJson rs = TE.decodeUtf8 . LBS.toStrict . encode . Set.toList <$> rs.activities
+
+-- | Back from the two columns. Anything but @all@ is downwinds only, the
+-- default; a list that doesn't read is any activity.
+runsOf :: Text -> Maybe Text -> Runs
+runsOf r as = Runs
+  { downwindOnly = r /= "all"
+  , activities = Set.fromList <$> (as >>= decodeStrict . TE.encodeUtf8) }
+
+-- | To the apps: @downwind_only@ and @activities@ (null: any).
+runsJson :: Runs -> [Pair]
+runsJson rs = ["downwind_only" .= rs.downwindOnly, "activities" .= fmap Set.toList rs.activities]
+
+-- | A body's runs under a prefix ("" or @unregistered_@): Nothing when it
+-- says no @downwind_only@ (an older app), which leaves them as they are.
+-- @activities@ is a list of at most 'maxActivities' slugs, or null (or
+-- missing) for any; an empty list is any too, since none would hear nothing.
+parseRuns :: Text -> Object -> Check (Maybe Runs)
+parseRuns prefix o
+  | not (has (prefix <> "downwind_only") o) = Right Nothing
+  | otherwise = do
+      as <- case field (prefix <> "activities") o of
+        Nothing -> Right Nothing
+        Just Null -> Right Nothing
+        Just v -> Just <$> orRefuse (prefix <> "activities is a list of at most " <> T.pack (show maxActivities) <> " activity names")
+          (asList v >>= keep ((<= maxActivities) . length) >>= traverse (asText >=> keep slug))
+      pure (Just Runs
+        { downwindOnly = isTrue (field (prefix <> "downwind_only") o)
+        , activities = case as of
+            Just xs@(_ : _) -> Just (Set.fromList xs)
+            _               -> Nothing })
+  where
+    slug t = not (T.null t) && T.length t <= 40 && T.all (\ch -> ch == '_' || isAsciiLower ch || isDigit ch) t
+
+-- | More activities than there are would be a mistake.
+maxActivities :: Int
+maxActivities = 30
 
 -- | Whether a crew has a rider. A crew only speaks for its own: a membership
 -- in it says "we want to hear about *our* riders' runs", not about everyone's.
@@ -142,7 +234,7 @@ covered r m = Set.member r m.members
 -- a rider is in no crew, and so says nothing anywhere.
 memberships :: Maybe Rider -> [MemberRow] -> [Member]
 memberships own rows =
-  [ Member {crew = r.crew, members = M.findWithDefault Set.empty r.crew rosters, flags = flagsOf r}
+  [ Member {crew = r.crew, members = M.findWithDefault Set.empty r.crew rosters, flags = flagsOf r, runs = r.runs}
   | r <- rows
   , maybe False (\o -> o == r.rider) own ]
   where
@@ -182,6 +274,7 @@ data CrewView = CrewView
   , cvName   :: Text
   , cvRiders :: [Rider]
   , cvFlags  :: Flags
+  , cvRuns   :: Runs
   }
   deriving stock (Eq, Show)
 
@@ -193,6 +286,7 @@ instance ToJSON CrewView where
     [ "id" .= c.cvId, "name" .= c.cvName, "riders" .= c.cvRiders, "virtual" .= virtual c.cvId ]
       <> [ "going" .= c.cvFlags.fGoing, "started" .= c.cvFlags.fStarted
          , "ended" .= c.cvFlags.fEnded, "messages" .= c.cvFlags.fMessages, "help" .= c.cvFlags.fHelp ]
+      <> runsJson c.cvRuns
     where
       virtual cid
         | cid == registeredCrew = Just ("registered" :: Text)
@@ -207,12 +301,12 @@ instance ToJSON CrewView where
 -- only the two. Those are the device's own switches and ask nothing of a
 -- rider, so refusing the whole list left a guest with no way to say what it
 -- wanted to hear at all.
-crewViews :: Maybe Rider -> Flags -> Flags -> [CrewRow] -> [MemberRow] -> [CrewView]
-crewViews own ownFlags unknown crews members =
-  [ CrewView {cvId = m.crew, cvName = named m.crew, cvRiders = Set.toList m.members, cvFlags = m.flags}
+crewViews :: Maybe Rider -> (Flags, Runs) -> (Flags, Runs) -> [CrewRow] -> [MemberRow] -> [CrewView]
+crewViews own (ownFlags, ownRuns) (unknown, unknownRuns) crews members =
+  [ CrewView {cvId = m.crew, cvName = named m.crew, cvRiders = Set.toList m.members, cvFlags = m.flags, cvRuns = m.runs}
   | m <- memberships own members ]
-    <> [ CrewView {cvId = registeredCrew, cvName = "Any Registered User", cvRiders = [], cvFlags = ownFlags}
-       , CrewView {cvId = unregisteredCrew, cvName = "Unregistered users", cvRiders = [], cvFlags = unknown} ]
+    <> [ CrewView {cvId = registeredCrew, cvName = "Any Registered User", cvRiders = [], cvFlags = ownFlags, cvRuns = ownRuns}
+       , CrewView {cvId = unregisteredCrew, cvName = "Unregistered users", cvRiders = [], cvFlags = unknown, cvRuns = unknownRuns} ]
   where
     names = M.fromList [(r.crew, r.name) | r <- crews]
     named cid = M.findWithDefault "?" cid names
@@ -231,6 +325,7 @@ data CrewSet = CrewSet
   { setCrew  :: CrewId
   , setFlags :: Flags
   , setHelp  :: Bool
+  , setRuns  :: Maybe Runs -- ^ which runs, when the app said (dwp #116); Nothing keeps them
   }
   deriving stock (Eq, Show)
 
@@ -242,10 +337,12 @@ parseCrewSet :: Object -> Check CrewSet
 parseCrewSet o = do
   cid <- orRefuse "crew is a uuid" (fmap CrewId (field "crew" o >>= asText >>= fromText))
   _ <- traverse must kinds
+  runs <- parseRuns "" o
   pure CrewSet
     { setCrew = cid
     , setFlags = Flags (switchOf o "going") (switchOf o "started") (switchOf o "ended") (switchOf o "messages") (switchOf o "help")
-    , setHelp = has "help" o }
+    , setHelp = has "help" o
+    , setRuns = runs }
   where
     kinds = ["going", "started", "ended", "messages"]
     -- as API.Push.switchOf has it: a JSON true, missing or anything else off

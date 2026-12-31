@@ -93,6 +93,7 @@ sessionRow r =
     , taken = M.empty
     , alive = Nothing -- not logged: only the latest matters, and only for a while
     , downwind = col "downwind" r
+    , activity = col "activity" r
     , fills = S.empty -- not logged: after a restart a filler's points count as the run's own
     , route = Nothing -- not logged: the app says it again with its next batch
     , strayed = False
@@ -135,15 +136,15 @@ writeSession :: Conn -> Session -> Pending -> IO ()
 writeSession c s p = do
   execute c
     ("INSERT OR REPLACE INTO live_sessions(id, device, rider, spot, started, last, ended, went, replay_of, replay_started,\
-    \ foil, board, dest, dest_lat, dest_lon, dest_seq, dest_at, escort, escort_label, escort_for, downwind, emoji, test, changed, stopped)\
-    \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " <> serverNow <> ",\
+    \ foil, board, dest, dest_lat, dest_lon, dest_seq, dest_at, escort, escort_label, escort_for, downwind, emoji, test, activity, changed, stopped)\
+    \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " <> serverNow <> ",\
     \ coalesce((SELECT stopped FROM live_sessions WHERE id = ?), " <> stopAt <> "))")
     [ toField s.id, toField s.device, toField s.rider, toField s.spot, toField s.started, toField s.last, toField s.ended
     , toField s.went, toField ((.of_) <$> s.replay), toField ((.started) <$> s.replay), toField s.foil, toField s.board
     , toField (s.destination >>= (.name)), toField (latOf <$> s.destination), toField (lonOf <$> s.destination)
     , toField s.destSeq, toField s.destAt, toField ((.icon) <$> s.escort), toField (s.escort >>= (.label))
     , toField (TE.decodeUtf8 . LBS.toStrict . A.encode . (.for) <$> s.escort), toField s.downwind, toField s.emoji
-    , toField (if s.test then Just True else Nothing), toField s.id ]
+    , toField (if s.test then Just True else Nothing), toField s.activity, toField s.id ]
   for_ (M.elems p.newPoints) \pt -> execute c
     ("INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr, got) VALUES (?, ?, ?, ?, ?, ?, " <> serverNow <> ")")
     [toField s.id, toField pt.t, toField (unLat pt.lat), toField (unLon pt.lon), toField (unSpeed <$> pt.spd), toField pt.hr]

@@ -19,7 +19,7 @@ module API.Push
   ) where
 
 import           API.Check
-import           API.Crews                 (Flags (..))
+import           API.Crews                 (Flags (..), Runs, parseRuns, runsJson)
 import           API.Types                 (Notify (..))
 import           Control.Monad             ((>=>))
 import           Data.Aeson                (Object, ToJSON (..), Value (..),
@@ -117,6 +117,11 @@ data Registration
       , registered       :: Flags
       , unregistered     :: Flags
       , unregisteredHelp :: Bool -- ^ whether the body said @unregistered_help@
+        -- | Which runs each of the two hears about (dwp #116), when the body
+        -- said (@downwind_only@, @activities@, and the same under
+        -- @unregistered_@): Nothing keeps what's stored.
+      , runs             :: Maybe Runs
+      , unregisteredRuns :: Maybe Runs
       }
   deriving stock (Eq, Show)
 
@@ -126,8 +131,11 @@ parseRegistration :: Object -> Check Registration
 parseRegistration o | field "token" o == Nothing = Right Unregister
 parseRegistration o = do
     t <- pushTarget o
+    runs <- parseRuns "" o
+    unregisteredRuns <- parseRuns "unregistered_" o
     pure Register
-      { target = t, registered, unregistered, unregisteredHelp = isJust (field "unregistered_help" o) }
+      { target = t, registered, unregistered, unregisteredHelp = isJust (field "unregistered_help" o)
+      , runs, unregisteredRuns }
   where
     registered = Flags (switchOf "going") (switchOf "started") (switchOf "ended") (switchOf "messages") (helpOf "help")
     unregistered = Flags (switchOf "unregistered_going") (switchOf "unregistered_started")
@@ -167,10 +175,13 @@ parseAskChanges o = case field "ask" o of
 -- @guests@: the device's rider's crews say who it follows now.
 registrationReply :: Registration -> [Ask] -> Value
 registrationReply reg arriving = case reg of
-  Unregister -> reply mempty mempty
-  Register {registered, unregistered} -> reply registered unregistered
+  Unregister -> reply mempty mempty []
+  Register {registered, unregistered, runs, unregisteredRuns} ->
+    reply registered unregistered (maybe [] runsJson runs <> maybe [] (prefixed . runsJson) unregisteredRuns)
   where
-    reply r u = object
+    -- which runs only as the app said them: an older app has none to show
+    prefixed = map (\(k, v) -> ("unregistered_" <> k, v))
+    reply r u extra = object $ extra <>
       [ "ok" .= True, "help" .= r.fHelp, "arriving" .= arriving
       , "unregistered_help" .= u.fHelp
       , "going" .= r.fGoing, "started" .= r.fStarted

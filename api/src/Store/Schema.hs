@@ -229,7 +229,12 @@ tables =
   , "  unregistered_started INTEGER NOT NULL DEFAULT 0, "
   , "  unregistered_ended INTEGER NOT NULL DEFAULT 0, "
   , "  unregistered_messages INTEGER NOT NULL DEFAULT 0,"
-  , "  unregistered_help INTEGER                -- 1: urgent messages from an unregistered rider; null: as help (an older app)"
+  , "  unregistered_help INTEGER,               -- 1: urgent messages from an unregistered rider; null: as help (an older app)"
+    -- which runs each of the two crews hears about (dwp #116), as crew_members keeps them
+  , "  runs TEXT NOT NULL DEFAULT 'downwind',"
+  , "  activities TEXT,"
+  , "  unregistered_runs TEXT NOT NULL DEFAULT 'downwind',"
+  , "  unregistered_activities TEXT"
   , ");"
   , "CREATE TABLE IF NOT EXISTS push_asks(     -- \"tell me when they're close\" (dwp #75): a device's group asks"
   , "  device TEXT NOT NULL,                    -- the device that asked (its group shares the ask)"
@@ -321,6 +326,8 @@ tables =
   , "  ended TEXT NOT NULL DEFAULT 'ignore',    -- a run finishing, or going quiet"
   , "  messages TEXT NOT NULL DEFAULT 'notify', -- messages from a rider in the crew: on unless turned off (crewMessagesOn)"
   , "  help TEXT NOT NULL DEFAULT 'notify',     -- a rider in the crew asking for help: on unless turned off"
+  , "  runs TEXT NOT NULL DEFAULT 'downwind',   -- downwind | all: which of their runs it hears about (dwp #116)"
+  , "  activities TEXT,                         -- JSON list of activity slugs it hears about; null: any"
   , "  PRIMARY KEY(crew, rider)"
   , ") WITHOUT ROWID;"
   , "CREATE TABLE IF NOT EXISTS device_calls(  -- what each device's signed calls were made with"
@@ -378,6 +385,7 @@ added =
                 , ("tries", "INTEGER NOT NULL DEFAULT 1"), ("retry_at", "TEXT"), ("stuck", "INTEGER NOT NULL DEFAULT 0")
                 , ("app", "TEXT")]) -- what recorded it: the GPX's creator, "phone/1.0.123"
   , ("live_sessions", [("replay_of", "TEXT"), ("replay_started", "REAL"), ("foil", "TEXT"), ("board", "TEXT"), ("dest", "TEXT"), ("dest_lat", "REAL"), ("dest_lon", "REAL"), ("dest_seq", "INTEGER"), ("dest_at", "REAL"), ("escort", "TEXT"), ("escort_label", "TEXT"), ("escort_for", "TEXT"), ("went", "INTEGER"), ("downwind", "INTEGER"), ("emoji", "TEXT")
+                     , ("activity", "TEXT") -- what the app said the run is (sup_foil, wing, …; dwp #116); null: it didn't say
                      , ("changed", "REAL") -- server clock: the last write, for the sync (dwp #181)
                      , ("stopped", "REAL") -- server clock: an admin ended it, so more from it is refused (dwp #199)
                      , ("test", "INTEGER")]) -- 1: a test run (simulator, Test mode): only the rider's own devices hear of it
@@ -387,8 +395,11 @@ added =
   , ("push_devices", [("replays", "INTEGER NOT NULL DEFAULT 0"), ("messages", "INTEGER NOT NULL DEFAULT 0"), ("help", "INTEGER NOT NULL DEFAULT 1"), ("guests", "INTEGER NOT NULL DEFAULT 0"), ("arriving", "INTEGER NOT NULL DEFAULT 0"), ("going", "INTEGER NOT NULL DEFAULT 0")
                     , ("unregistered_going", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_started", "INTEGER NOT NULL DEFAULT 0")
                     , ("unregistered_ended", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_messages", "INTEGER NOT NULL DEFAULT 0")
-                    , ("unregistered_help", "INTEGER")]) -- null: as help, for a device an older app registered
-  , ("crew_members", [("help", "TEXT NOT NULL DEFAULT 'notify'")]) -- see keepHelpOff
+                    , ("unregistered_help", "INTEGER") -- null: as help, for a device an older app registered
+                    , ("runs", "TEXT NOT NULL DEFAULT 'downwind'"), ("activities", "TEXT") -- dwp #116: existing devices hear downwinds only
+                    , ("unregistered_runs", "TEXT NOT NULL DEFAULT 'downwind'"), ("unregistered_activities", "TEXT")])
+  , ("crew_members", [ ("help", "TEXT NOT NULL DEFAULT 'notify'") -- see keepHelpOff
+                     , ("runs", "TEXT NOT NULL DEFAULT 'downwind'"), ("activities", "TEXT")]) -- dwp #116: existing crews hear downwinds only
   , ("edits", [("subject", "TEXT")]) -- what an edit is of (dwp #175)
   , ("devices", [("rider", "TEXT"), ("claim", "TEXT"), ("refused", "TEXT"), ("vouched_by", "TEXT"), ("claimed", "TEXT"), ("why", "TEXT")
                 , ("quiet", "INTEGER NOT NULL DEFAULT 0")
