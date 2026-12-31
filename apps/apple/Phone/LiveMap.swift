@@ -19,7 +19,8 @@ import SwiftUI
 ///
 /// Routes (#160, runs/routes.json) can be drawn too (#169): the corridor
 /// lightly shaded between dashed edges, the start and finish areas. Off
-/// unless asked for from the toolbar; kept between visits.
+/// unless asked for from the toolbar; kept between visits. The toolbar
+/// button shows only while a route is in the map's view (#231).
 ///
 /// Escorts (#68, Escort.swift) show with an icon and a short grey tail, and
 /// their own cards under the riders'. Anyone can become one from the bar
@@ -44,6 +45,9 @@ struct LiveMapView: View {
     /// The routes as last read: the copy in memory at first (nothing read
     /// from disk while drawing), then the cached or fetched one.
     @State private var routes: [Routes.Route] = Routes.last?.routes ?? []
+    /// What the map shows, as of the camera's last stop: the routes button
+    /// is there only while a route is in it (#231).
+    @State private var region: MKCoordinateRegion?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
@@ -122,6 +126,7 @@ struct LiveMapView: View {
                 }
             }
             .mapStyle(.hybrid(elevation: .flat))
+            .onMapCameraChange(frequency: .onEnd) { ctx in region = ctx.region }
             // An escort placing a Hazard or Head here (#164): the tap is the place.
             .onTapGesture(coordinateSpace: .local) { pt in
                 guard let m = escort.placing, let c = proxy.convert(pt, from: .local) else { return }
@@ -153,11 +158,13 @@ struct LiveMapView: View {
         .navigationTitle("Live")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button { routesOn.toggle() } label: {
-                    Image(systemName: "road.lanes").foregroundStyle(routesOn ? Color.yellow : Color.secondary)
+            if routesInView {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { routesOn.toggle() } label: {
+                        Image(systemName: "road.lanes").foregroundStyle(routesOn ? Color.yellow : Color.secondary)
+                    }
+                    .accessibilityLabel(routesOn ? "Hide routes" : "Show routes")
                 }
-                .accessibilityLabel(routesOn ? "Hide routes" : "Show routes")
             }
             if let record {
                 ToolbarItem(placement: .topBarTrailing) { record }
@@ -170,9 +177,21 @@ struct LiveMapView: View {
         .onAppear(perform: center)
         .task { if runs.isAdmin { await admin.refresh() } }
         .onChange(of: out.trails.asOf) { _, _ in center() }
-        .task(id: routesOn) {
-            guard routesOn, let r = await Routes.load() else { return }
-            routes = r.routes
+        // The cached copy (the app reads it at start), so the button knows
+        // whether a route is in view even while routes are off.
+        .task { if let r = await Routes.load() { routes = r.routes } }
+    }
+
+    /// A route's corridor or ends overlap what the map shows (#231).
+    private var routesInView: Bool {
+        guard let v = region else { return false }
+        let s = v.center.latitude - v.span.latitudeDelta / 2, n = v.center.latitude + v.span.latitudeDelta / 2
+        let w = v.center.longitude - v.span.longitudeDelta / 2, e = v.center.longitude + v.span.longitudeDelta / 2
+        return routes.contains { r in
+            let pts = r.left + r.right + [[r.start.lat, r.start.lon], [r.finish.lat, r.finish.lon]]
+            let lats = pts.map { $0[0] }, lons = pts.map { $0[1] }
+            guard let lo = lats.min(), let hi = lats.max(), let lw = lons.min(), let le = lons.max() else { return false }
+            return lo <= n && hi >= s && lw <= e && le >= w
         }
     }
 
