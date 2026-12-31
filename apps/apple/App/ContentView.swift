@@ -44,13 +44,16 @@ struct ContentView: View {
             WhosOutPage(page: $page)  // a binding: reading `page` here would redraw every page on each swipe
                 .tag("out")
                 .accessibilityElement(children: .contain).accessibilityIdentifier("page-out")
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    AccountView()
-                    RunAlertsStatus()
-                    RecentRuns()
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        AccountView()
+                        AdminLink()  // admins only (App/AdminPages.swift)
+                        RunAlertsStatus()
+                        RecentRuns()
+                    }
+                    .padding(.horizontal, 4)
                 }
-                .padding(.horizontal, 4)
             }
             .tag("you")
             .accessibilityElement(children: .contain).accessibilityIdentifier("page-you")
