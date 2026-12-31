@@ -12,9 +12,9 @@ final class UnderwaterTests: XCTestCase {
         u.depth(1.26)
         u.depth(0.9)
         u.temperature(24.83)
-        let d = u.surfaced(at: 14.2)
-        XCTAssertEqual(d, Underwater.Dive(start: 10, seconds: 4.2, maxDepth: 1.26, waterC: 24.83))
-        XCTAssertEqual(d?.detail, "4.2 s, max 1.3 m, water 24.8 °C")
+        let d = u.surfaced(at: 14.5)
+        XCTAssertEqual(d, Underwater.Dive(start: 10, seconds: 4.5, maxDepth: 1.26, waterC: 24.83))
+        XCTAssertEqual(d?.detail, "4.5 s, max 1.3 m, water 24.8 °C")
         XCTAssertFalse(u.under)
         XCTAssertEqual(u.count, 1)
     }
