@@ -59,6 +59,7 @@ import pro.downwind.wear.AppApi
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.runJson
 import pro.downwind.wear.record.Net
+import pro.downwind.wear.feed.Units
 
 // Admin controls (api/src/API/Admin.hs): what the bot's room admins do with
 // !push, !quiet, !hide, !refuse, !ban, !end and link requests, from a phone
@@ -216,8 +217,8 @@ object AdminStore {
 
 /** Times as the admin screens show them: 24-hour, the date only when it isn't today. */
 object AdminTime {
-    private val time = DateTimeFormatter.ofPattern("HH:mm")
-    private val dated = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+    private val time get() = DateTimeFormatter.ofPattern(Units.current.clockPattern, java.util.Locale.US)
+    private val dated get() = DateTimeFormatter.ofPattern(Units.current.dateTimePattern, java.util.Locale.US)
 
     fun show(epoch: Double): String = show(Instant.ofEpochMilli((epoch * 1000).toLong()))
 

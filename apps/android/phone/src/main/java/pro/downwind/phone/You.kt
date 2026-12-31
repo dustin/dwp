@@ -55,6 +55,7 @@ import pro.downwind.wear.feed.RunSummary
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import pro.downwind.wear.feed.Units
 
 // "You": who this device is, the rider's stats and site, then the last
 // uploads. And the upload form for a shared GPX, and one upload's detail.
@@ -64,8 +65,8 @@ import java.util.Locale
 data class SharedFile(val data: ByteArray, val name: String, val id: Long = System.nanoTime())
 
 object UploadText {
-    private val whenFormat = DateTimeFormatter.ofPattern("EEE MMM d HH:mm", Locale.US).withZone(FeedTime.hawaii)
-    private val dayFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US).withZone(FeedTime.hawaii)
+    private val whenFormat get() = DateTimeFormatter.ofPattern("EEE MMM d ${Units.current.clockPattern}", Locale.US).withZone(FeedTime.hawaii)
+    private val dayFormat get() = DateTimeFormatter.ofPattern(Units.current.datePattern, Locale.US).withZone(FeedTime.hawaii)
 
     fun whenOf(t: Double?): String? = t?.let { whenFormat.format(Instant.ofEpochMilli((it * 1000).toLong())) }
 
@@ -73,7 +74,7 @@ object UploadText {
 
     fun facts(s: GPXSummary?): List<String> {
         if (s == null) return emptyList()
-        return listOf(String.format(Locale.US, "%.1f km", s.meters / 1000)) +
+        return listOf(Units.current.distanceKm(s.meters / 1000, 1)) +
             listOfNotNull(s.duration?.let { "${Math.round(it / 60)} min" })
     }
 
@@ -171,7 +172,8 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
               openCourses: () -> Unit, linkBrowser: (String) -> Unit = {},
               openRun: (String) -> Unit = {}, openCalendar: () -> Unit = {}, openAchievements: () -> Unit = {},
               openEquipment: () -> Unit = {}, openVersus: () -> Unit = {}, editEmoji: () -> Unit = {},
-              openUploads: () -> Unit = {}, openEdits: () -> Unit = {}, openAdmin: () -> Unit = {}, editMessages: () -> Unit = {}) {
+              openUploads: () -> Unit = {}, openEdits: () -> Unit = {}, openAdmin: () -> Unit = {}, editMessages: () -> Unit = {},
+              openUnits: () -> Unit = {}) {
     val context = LocalContext.current
     val runs = Runs.get(context)
     val log by runs.log.collectAsState()
@@ -262,6 +264,16 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
             yourData()
         }
         item { Heading("SETTINGS") }
+        item {
+            val units by runs.units.collectAsState()
+            Panel {
+                Text(
+                    "Units", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
+                    modifier = Modifier.fillMaxWidth().clickable { openUnits() }.padding(vertical = 4.dp),
+                )
+                Text(unitsSummary(units), color = Secondary, fontSize = 12.sp)
+            }
+        }
         item {
             Panel {
                 Heading("WATCH")
@@ -448,15 +460,15 @@ private fun LocalStatsPanel(r: RunSummary) {
         Heading("STATS")
         Text(RunText.title(r), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         val rows = listOfNotNull(
-            "Distance" to String.format(Locale.US, "%.2f km", r.distanceKm),
+            "Distance" to Units.current.distanceKm(r.distanceKm, 2),
             "Time" to RunText.duration(r.durationSec),
             r.maxSpeedKmh?.let { "Top speed" to RunText.speed(it) },
             r.bestKmKmh?.let { "Best km" to RunText.pace(it) },
             r.courseSec?.let { "Course" to RunText.duration(it) },
-            r.distanceOnFoil?.let { "On foil" to String.format(Locale.US, "%.2f km", it / 1000) },
+            r.distanceOnFoil?.let { "On foil" to Units.current.distanceKm(it / 1000, 2) },
             r.paddleUps?.let { "Paddle-ups" to it.toString() },
             r.avgFoilingHr?.let { "Foiling HR" to String.format(Locale.US, "%.0f bpm", it) },
-            r.maxDistanceFromLand?.let { "From land" to String.format(Locale.US, "%.1f km", it / 1000) },
+            r.maxDistanceFromLand?.let { "From land" to Units.current.distanceKm(it / 1000, 1) },
         )
         rows.forEach { (k, v) ->
             Row(Modifier.fillMaxWidth()) {

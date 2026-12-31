@@ -222,8 +222,12 @@ object FeedTime {
         return Instant.ofEpochSecond(day.toEpochDay() * 86_400 + h * 3600 + mi * 60 + sec - offset)
     }
 
-    /** "14:00", Hawaii time, 24-hour. A Hawaii stamp's own digits, when it is one. */
+    /**
+     * "14:00", Hawaii time, on the person's clock ("2:00 PM" on 12-hour,
+     * dwp #255). On 24-hour, a Hawaii stamp's own digits, when it is one.
+     */
     fun clock(s: String): String {
+        if (Units.current.clock == "12") return instant(s)?.let { Units.current.clock(it.epochSecond.toDouble()) } ?: ""
         if (s.length == 25 && s.endsWith("-10:00") && s[10] == 'T' && s[13] == ':') return s.substring(11, 16)
         return instant(s)?.let { clockFormat.format(it) } ?: ""
     }
@@ -304,8 +308,14 @@ object Compass {
     }
 }
 
-/** Knots, rounded: "17", or "–". */
-fun kn(v: Double?): String = v?.roundToInt()?.toString() ?: "–"
+/**
+ * Wind in knots as the person reads it (dwp #255): "17" knots, "20" mph,
+ * "8.7" m/s; or "–". [windUnit] is its label.
+ */
+fun kn(v: Double?): String = v?.let { Units.current.windNum(it) } ?: "–"
+
+/** The person's wind unit: "kn", "mph", "km/h" or "m/s". */
+fun windUnit(): String = Units.current.windLabel
 
 /** Average and gust as the site writes wind: "14g20", or "14" without a gust. */
 fun knGust(avg: Double?, gust: Double?): String = kn(avg) + (gust?.let { "g${kn(it)}" } ?: "")

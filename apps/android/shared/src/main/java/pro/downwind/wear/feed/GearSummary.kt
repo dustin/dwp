@@ -329,9 +329,12 @@ data class GearCard(
         fun text(v: Double, unit: GearUnit): String = when (unit) {
             GearUnit.COUNT -> grouped(v)
             GearUnit.DURATION -> if (v >= 36000) "${grouped(v / 3600)} h" else clock(v)
-            GearUnit.KM -> if (v >= 100) "${grouped(v)} km" else String.format(Locale.US, "%.1f km", v)
-            GearUnit.METERS -> if (v >= 1000) String.format(Locale.US, "%.2f km", v / 1000) else "${v.roundToInt()} m"
-            GearUnit.KMH -> String.format(Locale.US, "%.1f km/h", v)
+            GearUnit.KM -> Units.current.let { u ->
+                val d = u.distanceOf(v * 1000)
+                if (d >= 100) "${grouped(d)} ${u.distanceLabel}" else u.distanceKm(v, 1)
+            }
+            GearUnit.METERS -> Units.current.distance(v)
+            GearUnit.KMH -> Units.current.speed(v)
             GearUnit.PACE -> if (v <= 0) "—" else (3600 / v).roundToInt().let { String.format(Locale.US, "%d:%02d", it / 60, it % 60) }
             GearUnit.PERCENT -> String.format(Locale.US, "%.0f%%", v * 100)
             GearUnit.BPM -> "${v.roundToInt()}"

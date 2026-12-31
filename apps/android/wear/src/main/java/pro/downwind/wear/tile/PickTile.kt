@@ -21,6 +21,7 @@ import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Pick
 import pro.downwind.wear.feed.argbOrGrey
 import pro.downwind.wear.feed.kn
+import pro.downwind.wear.feed.windUnit
 import java.time.Duration
 import java.time.Instant
 
@@ -79,7 +80,7 @@ class PickTile : TileService() {
         if (pick != null && w != null && label != null) {
             col.addContent(t.text(label, 28f, pick.peakClass.argbOrGrey(), bold = true))
             col.addContent(t.text("${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}", 18f, WHITE, bold = true))
-            val peak = listOfNotNull("~${kn(w.peak)} kn", pick.peakDir?.let { "$it°" }, pick.peakClass?.label)
+            val peak = listOfNotNull("~${kn(w.peak)} ${windUnit()}", pick.peakDir?.let { "$it°" }, pick.peakClass?.label)
             col.addContent(t.text(peak.joinToString(" "), 14f, WHITE))
         } else {
             val none = when {

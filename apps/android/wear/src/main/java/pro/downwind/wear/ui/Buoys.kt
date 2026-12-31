@@ -66,6 +66,7 @@ import pro.downwind.wear.record.HeadingSensor
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sqrt
+import pro.downwind.wear.feed.Units
 
 // Buoys and the spot list on the watch (dwp #87): the pick page opens
 // Conditions (the spots) and Buoys (every buoy); a buoy opens its own screen.
@@ -103,7 +104,7 @@ private val SwellTrend.color: Color
 
 /** "8.9 ft 14 s NW 309°" */
 private fun buoyLine(h: Double?, p: Double?, d: Int?): String = listOfNotNull(
-    h?.let { "${one(it)} ft" },
+    h?.let { "${Units.current.height(it)}" },
     p?.let { "${Math.round(it)} s" },
     d?.let { "${Compass.name(it)} $it°" },
 ).joinToString(" ")

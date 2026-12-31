@@ -61,6 +61,7 @@ import pro.downwind.wear.record.Net
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import pro.downwind.wear.feed.Units
 
 /**
  * "Export my data" on the You page (dwp #42), as on iPhone
@@ -198,7 +199,7 @@ object DataExport {
         e.runs?.let { "$it runs" },
         e.size?.let { Formatter.formatShortFileSize(c, it) },
         e.expires?.let {
-            "link works until " + DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+            "link works until " + DateTimeFormatter.ofPattern(Units.current.dateTimePattern, Locale.US)
                 .format(Instant.ofEpochSecond(it.toLong()).atZone(ZoneId.systemDefault()))
         },
     ).joinToString(" · ")

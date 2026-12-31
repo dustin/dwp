@@ -23,6 +23,8 @@ class DwpApp : Application() {
         FeedCache.attach(cacheDir)
         RunUploads.init(this)
         RunPrefs.init(this)
+        // the person's units (dwp #255) before anything draws
+        pro.downwind.wear.feed.Units.current = pro.downwind.wear.Runs.get(this).units.value
         LiveSender.init(this)
         OutNow.init(this)
         Recorder.init(

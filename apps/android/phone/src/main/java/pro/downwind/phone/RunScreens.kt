@@ -109,6 +109,7 @@ import pro.downwind.wear.record.OutNow
 import pro.downwind.wear.record.Recorder
 import pro.downwind.wear.record.RunPrefs
 import java.util.Locale
+import pro.downwind.wear.feed.Units
 
 // Recording on the phone, like the iPhone app (apps/apple/Phone/RunScreens.swift):
 // Start, the run pages (the same setup as the watch's, RunPrefs.screen), Hold
@@ -735,12 +736,12 @@ fun PhoneRunSummary(rec: Recorder.State) {
     LaunchedEffect(rec.doneId) { run = Runs.get(context).recorded(rec.header, rec.ended) }
     Column(Modifier.fillMaxSize().background(Color.Black).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Run saved", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        Text(String.format(Locale.US, "%.1f km", (u?.summary?.meters ?: rec.meters) / 1000), fontSize = 48.sp, fontWeight = FontWeight.Bold)
+        Text(Units.current.distanceKm((u?.summary?.meters ?: rec.meters) / 1000, 1), fontSize = 48.sp, fontWeight = FontWeight.Bold)
         val facts = buildList {
             val s = rec.header?.started
             val e = rec.ended
             if (s != null && e != null) add(RunText.clock(e - s))
-            rec.best?.let { add(String.format(Locale.US, "top %.1f km/h", it * 3.6)) }
+            rec.best?.let { add("top " + Units.current.speed(it * 3.6)) }
         }
         Text(facts.joinToString(" · "), color = Secondary, fontSize = 16.sp)
         Text(u?.let { Uploads.line(it) } ?: "⏳ Saving", fontSize = 16.sp)
@@ -785,7 +786,7 @@ fun RiderScreen(rider: String, session: String? = null) {
         }
         Text(r.placeLine, fontSize = 20.sp, textAlign = TextAlign.Center)
         val facts = buildList {
-            r.speed?.takeIf { !r.ended }?.let { add(String.format(Locale.US, "%.0f km/h", it * 3.6)) }
+            r.speed?.takeIf { !r.ended }?.let { add(Units.current.speedWhole(it * 3.6)) }
             r.hr?.let { add("HR $it") }
             r.minutesOut?.let { add("$it min out") }
         }

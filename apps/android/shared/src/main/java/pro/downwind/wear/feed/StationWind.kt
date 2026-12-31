@@ -29,7 +29,7 @@ data class WindReading(
         get() {
             val a = wavg ?: return null
             val g = wgust ?: return null
-            return String.format(Locale.US, "%.0fg%.0f kn", a, g) + (wdir?.let { " ${Math.round(it) % 360}°" } ?: "")
+            return Units.current.wind(a, g, wdir)
         }
 }
 

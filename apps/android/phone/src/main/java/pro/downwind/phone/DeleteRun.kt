@@ -31,6 +31,7 @@ import pro.downwind.wear.feed.DeletedRun
 import pro.downwind.wear.feed.Edit
 import pro.downwind.wear.feed.RunSummary
 import java.util.Locale
+import pro.downwind.wear.feed.Units
 
 // Deleting a run from its page (Delete, next to Edit), and Recently deleted
 // on the You page: a delete is a queued edit (the deleted field, dwp #175),
@@ -83,7 +84,7 @@ object RecentlyDeleted {
 }
 
 private fun summary(start: Double, km: Double, sec: Double) =
-    "${RunText.day(start)} ${RunText.clock(start)}, ${String.format(Locale.US, "%.1f km", km)}, ${RunText.duration(sec)}"
+    "${RunText.day(start)} ${RunText.clock(start)}, ${Units.current.distanceKm(km, 1)}, ${RunText.duration(sec)}"
 
 /** Delete? asked once, with the run's day, distance and time. */
 @Composable

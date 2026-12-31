@@ -75,6 +75,7 @@ import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.record.OutNow
 import java.util.Locale
+import pro.downwind.wear.feed.Units
 
 // One live session (dwp #104), opened by tapping a rider's card on the
 // Live map: the track so far with a dashed line to where they're headed,
@@ -292,7 +293,7 @@ private fun LiveReadout(t: LiveTrails.Trail, st: LiveTrails.Stats, modifier: Mod
     Text(
         listOfNotNull(
             if (quiet) "No signal for ${OutText.age(st.age)}" else "Updated ${OutText.age(st.age)} ago",
-            if (t.finished) null else st.speed?.let { String.format(Locale.US, "%.1f km/h", it * 3.6) },
+            if (t.finished) null else st.speed?.let { Units.current.speed(it * 3.6) },
             st.hr?.let { "$it bpm" },
         ).joinToString(" · "),
         fontSize = 12.sp, color = if (quiet) OldColor else Color.White,
@@ -456,15 +457,15 @@ object LiveRunText {
 
     /** So far, to go, ETA; speed now, average, max of the last 5 min, heart rate. */
     fun cards(t: LiveTrails.Trail, st: LiveTrails.Stats, now: Double): List<Pair<String, String>> = buildList {
-        add("So far" to String.format(Locale.US, "%.1f km", st.meters / 1000))
+        add("So far" to Units.current.distanceKm(st.meters / 1000, 1))
         val e = t.eta
         if (!t.finished && e != null) {
-            add("To go" to String.format(Locale.US, "%.1f km", e.km))
+            add("To go" to Units.current.distanceKm(e.km, 1))
             e.minutes?.let { add("ETA" to RunText.clock(now + it * 60.0)) }
         }
-        if (!t.finished) st.speed?.let { add("Speed" to String.format(Locale.US, "%.1f km/h", it * 3.6)) }
-        if (st.seconds > 0) add("Avg" to String.format(Locale.US, "%.1f km/h", st.meters / st.seconds * 3.6))
-        st.max5?.let { add("Max 5′" to String.format(Locale.US, "%.1f km/h", it * 3.6)) }
+        if (!t.finished) st.speed?.let { add("Speed" to Units.current.speed(it * 3.6)) }
+        if (st.seconds > 0) add("Avg" to Units.current.speed(st.meters / st.seconds * 3.6))
+        st.max5?.let { add("Max 5′" to Units.current.speed(it * 3.6)) }
         st.hr?.let { add("HR" to "$it") }
     }
 

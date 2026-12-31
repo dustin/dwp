@@ -66,7 +66,7 @@ data class LiveFeed(
         val offWords: String?
             get() {
                 if (state != "off") return null
-                val far = if (edgeM >= 1000) String.format(java.util.Locale.US, "%.1f km", edgeM / 1000) else "${Math.round(edgeM)} m"
+                val far = Units.current.distanceRough(edgeM)
                 return "Off course $far" + (side?.let { " $it" } ?: "") + " · $name"
             }
     }
@@ -80,7 +80,7 @@ data class LiveFeed(
                 d ?: return null
                 val bits = mutableListOf("→ ${d.name}")
                 if (e != null) {
-                    bits += String.format(Locale.US, "%.1f km", e.km)
+                    bits += Units.current.distanceKm(e.km, 1)
                     bits += e.minutes?.let { if (it < 60) "$it min" else "${it / 60} h ${it % 60} min" } ?: "not getting closer"
                 }
                 return bits.joinToString(" · ")
@@ -246,7 +246,7 @@ data class OutRow(
     fun replay(zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String? {
         val t = replayOf ?: return null
         if (t <= 0) return "Replay"
-        return "Replay of " + java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+        return "Replay of " + java.time.format.DateTimeFormatter.ofPattern(Units.current.dateTimePattern, java.util.Locale.US)
             .format(java.time.Instant.ofEpochSecond(t.toLong()).atZone(zone))
     }
 
@@ -261,7 +261,7 @@ data class OutRow(
         get() {
             if (ended) return replayed("$place · ${OutText.age(age)} ago")
             val parts = listOfNotNull(replay(), place).toMutableList()
-            speed?.let { parts += String.format(Locale.US, "%.0f km/h", it * 3.6) }
+            speed?.let { parts += Units.current.speedWhole(it * 3.6) }
             if (age > 60) parts += "${OutText.age(age)} ago"
             return parts.joinToString(" · ")
         }
@@ -270,7 +270,7 @@ data class OutRow(
     val facts: String
         get() {
             val out = mutableListOf<String>()
-            if (speed != null && !ended) out += String.format(Locale.US, "%.0f km/h", speed * 3.6)
+            if (speed != null && !ended) out += Units.current.speedWhole(speed * 3.6)
             hr?.let { out += "HR $it" }
             minutesOut?.let { out += "$it min out" }
             foil?.let { out += it }

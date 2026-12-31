@@ -113,6 +113,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.roundToInt
+import pro.downwind.wear.feed.Units
 
 // The Runs tab and a run's page (dwp #103/#104), from the site's published
 // files (SiteFiles): drawn from the cached copies at once, refreshed in the
@@ -216,17 +217,19 @@ object RiderRuns {
     }
 }
 
-/** How the run screens say times, speeds and paces: 24-hour clocks, ISO dates, Hawaii time, km/h, m:ss per km. */
+/**
+ * How the run screens say times, speeds and paces, Hawaii time, in the
+ * person's units (dwp #255, Units): by default 24-hour clocks, ISO dates,
+ * km/h, m:ss per km. Best km ([pace]) is always per kilometer.
+ */
 object RunText {
     private val hst = ZoneId.of("Pacific/Honolulu")
-    private val dayF = DateTimeFormatter.ofPattern("EEE yyyy-MM-dd", Locale.US).withZone(hst)
-    private val clockF = DateTimeFormatter.ofPattern("HH:mm", Locale.US).withZone(hst)
-    private val secondsF = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US).withZone(hst)
+    private val weekdayF = DateTimeFormatter.ofPattern("EEE", Locale.US).withZone(hst)
 
     private fun instant(t: Double) = Instant.ofEpochMilli((t * 1000).toLong())
-    fun day(t: Double): String = dayF.format(instant(t))
-    fun clock(t: Double): String = clockF.format(instant(t))
-    fun clockSeconds(t: Double): String = secondsF.format(instant(t))
+    fun day(t: Double): String = "${weekdayF.format(instant(t))} ${Units.current.date(t)}"
+    fun clock(t: Double): String = Units.current.clock(t)
+    fun clockSeconds(t: Double): String = Units.current.clockSeconds(t)
 
     /** 54:47, or 1:02:05 past an hour. */
     fun duration(s: Double): String {
@@ -235,14 +238,20 @@ object RunText {
         else String.format(Locale.US, "%d:%02d", t / 60, t % 60)
     }
 
-    fun speed(kmh: Double?): String = kmh?.let { String.format(Locale.US, "%.1f km/h", it) } ?: "—"
+    fun speed(kmh: Double?): String = kmh?.let { Units.current.speed(it) } ?: "—"
+    /** A speed as m:ss per km: Best km's, which stays a kilometer. */
     fun pace(kmh: Double?): String = if (kmh == null || kmh <= 0) "—" else paceMinutes(60 / kmh)
+    /** A speed as pace in the person's distance unit: "4:33/km", "7:19/mi". */
+    fun paceIn(kmh: Double?): String = if (kmh == null || kmh <= 0) "—" else Units.current.pace(kmh)
     fun paceMinutes(m: Double?): String {
         if (m == null || !m.isFinite() || m <= 0) return "—"
         val s = (m * 60).roundToInt()
         return String.format(Locale.US, "%d:%02d", s / 60, s % 60)
     }
-    fun km(meters: Double?): String = meters?.let { String.format(Locale.US, "%.2f km", it / 1000) } ?: "—"
+    /** "7.90 km", "850 m", "4.91 mi": the person's distance unit. */
+    fun km(meters: Double?): String = meters?.let { Units.current.distance(it) } ?: "—"
+    /** A distance to one place: "7.9 km". */
+    fun dist1(meters: Double): String = "${Units.fixed(Units.current.distanceOf(meters), 1)} ${Units.current.distanceLabel}"
 
     fun ago(ms: Long, now: Long): String {
         val s = (now - ms) / 1000
@@ -257,7 +266,8 @@ object RunText {
     /** Wind as the site says it: 21g26 kn 75°. */
     fun wind(r: RunSummary): String? {
         val a = r.windAvg ?: return null
-        return "${a.roundToInt()}" + (r.windGust?.let { "g${it.roundToInt()}" } ?: "") + " kn" +
+        val u = Units.current
+        return u.windNum(a) + (r.windGust?.let { "g${u.windNum(it)}" } ?: "") + " ${u.windLabel}" +
             (r.windDir?.let { " ${it.roundToInt()}°" } ?: "")
     }
 
@@ -355,7 +365,7 @@ internal fun RunRow(r: RunSummary, best: Boolean = false, open: () -> Unit) {
             if (r.local) Text("On this phone, not on downwind.pro yet", color = Secondary, fontSize = 12.sp)
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(String.format(Locale.US, "%.1f km", r.distanceKm), fontWeight = FontWeight.SemiBold)
+            Text(Units.current.distanceKm(r.distanceKm, 1), fontWeight = FontWeight.SemiBold)
             Text(RunText.duration(r.durationSec), color = Secondary, fontSize = 12.sp)
             r.courseSec?.let {
                 Text("${if (best) "🏆 " else ""}course ${RunText.duration(it)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
@@ -521,7 +531,7 @@ fun RunPageScreen(
                 if (wind != null || buoy != null) {
                     SectionHeading("Conditions")
                     wind?.let { Fact(if (run.region == "Kihei") "Wind (Kīhei)" else "Wind", it) }
-                    buoy?.let { Fact("Pauwela buoy", String.format(Locale.US, "%.1f ft %.0f s %s", it.heightFt, it.periodSec, Compass.name(it.direction.roundToInt()))) }
+                    buoy?.let { Fact("Pauwela buoy", String.format(Locale.US, "%s %.0f s %s", Units.current.height(it.heightFt), it.periodSec, Compass.name(it.direction.roundToInt()))) }
                 }
                 val riders by OtherRiders.riders.collectAsState()
                 st.together[run.id]?.filter { o -> riders.firstOrNull { it.rider == o.rider }?.together ?: true }
@@ -571,7 +581,7 @@ private fun AtAGlance(
     val rows = listOf(
         buildList {
             add("Time" to RunText.duration(run.durationSec))
-            add("Distance" to String.format(Locale.US, "%.2f km", run.distanceKm))
+            add("Distance" to Units.current.distanceKm(run.distanceKm, 2))
             run.courseSec?.let { add((if (best) "Course 🏆" else "Course") to RunText.duration(it)) }
         },
         buildList {
@@ -709,7 +719,7 @@ private fun SpeedStrip(points: List<TrackPoint>, scrub: Double?, onScrub: (Doubl
  */
 @Composable
 private fun SegmentList(segments: List<RunDetail.Segment>, onScrub: (Double) -> Unit) {
-    fun meters(m: Double) = if (m < 1000) String.format(Locale.US, "%.0f m", m) else String.format(Locale.US, "%.2f km", m / 1000)
+    fun meters(m: Double) = Units.current.distance(m)
     Column {
         segments.forEachIndexed { i, s ->
             if (i > 0) HorizontalDivider(color = Card)
@@ -728,7 +738,7 @@ private fun SegmentList(segments: List<RunDetail.Segment>, onScrub: (Double) -> 
                 val detail = listOfNotNull(
                     s.landAvg?.let { "land " + meters(it) },
                     s.hrAvg?.let { "HR ${it.roundToInt()}" },
-                    s.speedAvg?.let { RunText.pace(it) + "/km" },
+                    s.speedAvg?.let { RunText.paceIn(it) },
                 ).joinToString(" · ")
                 if (detail.isNotEmpty()) Text(detail, color = color.copy(alpha = 0.7f), fontSize = 12.sp)
             }
@@ -805,8 +815,8 @@ private fun SplitsTable(splits: List<RunDetail.Split>, hr: Boolean) {
     row(listOf("km", "Pace", "Avg", "Max") + if (hr) listOf("HR") else emptyList(), true)
     HorizontalDivider(color = CardHigh)
     splits.forEach { s ->
-        row(listOf("${s.split}", RunText.paceMinutes(s.avgPace), s.avgSpeed?.let { String.format(Locale.US, "%.1f", it) } ?: "—",
-            s.maxSpeed?.let { String.format(Locale.US, "%.1f", it) } ?: "—") +
+        row(listOf("${s.split}", RunText.paceMinutes(s.avgPace), s.avgSpeed?.let { Units.current.speedNum(it) } ?: "—",
+            s.maxSpeed?.let { Units.current.speedNum(it) } ?: "—") +
             if (hr) listOf(s.avgHr?.roundToInt()?.toString() ?: "—") else emptyList(), false)
     }
 }
@@ -1202,7 +1212,7 @@ fun RunMapScreen(id: String, back: () -> Unit) {
                         if (nowText != null) wind?.let { Text("Run average $it", fontSize = 12.sp, color = Secondary) } else wind?.let { Text("Wind $it ${run.windDir?.let { d -> Compass.downwindArrow(d.roundToInt()) } ?: ""}", fontSize = 12.sp) }
                     }
                     if (showBuoy) buoy?.let {
-                        Text(String.format(Locale.US, "Pauwela %.1f ft %.0f s %s %s", it.heightFt, it.periodSec,
+                        Text(String.format(Locale.US, "Pauwela %s %.0f s %s %s", Units.current.height(it.heightFt), it.periodSec,
                             Compass.name(it.direction.roundToInt()), Compass.downwindArrow(it.direction.roundToInt())), fontSize = 12.sp)
                     }
                 }
@@ -1243,9 +1253,10 @@ fun RunMapScreen(id: String, back: () -> Unit) {
             val first = track.firstOrNull()?.t ?: 0.0
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Big(p?.let { RunText.duration(it.t - first) } ?: "—", "")
-                Big(p?.speed?.let { String.format(Locale.US, "%.1f", it) } ?: "—", "km/h")
+                val u = Units.current
+                Big(p?.speed?.let { u.speedNum(it) } ?: "—", u.speedLabel)
                 Big(p?.hr?.let { "${it.roundToInt()}" } ?: "—", "bpm")
-                Big(p?.let { String.format(Locale.US, "%.2f", it.distance / 1000) } ?: "—", "km")
+                Big(p?.let { Units.fixed(u.distanceOf(it.distance), 2) } ?: "—", u.distanceLabel)
             }
             p?.distanceToLand?.let { Text("${RunText.km(it)} from land", color = Secondary, fontSize = 12.sp) }
             if (recorded.size > 1) {

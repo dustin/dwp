@@ -91,6 +91,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import pro.downwind.wear.feed.FeedTime
+import pro.downwind.wear.feed.Units
 
 // Other riders' runs in the app (dwp #108): rode together and compare (two
 // tracks on one map, one scrub, who's ahead, at a glance side by side),
@@ -318,7 +319,7 @@ private fun sideText(row: RunsSideBySide, r: RunSummary): String {
     val v = row.value(r) ?: return "—"
     return when (row.label) {
         "Time", "Course" -> RunText.duration(v)
-        "Distance", "On foil" -> String.format(Locale.US, "%.1f km", v)
+        "Distance", "On foil" -> Units.current.distanceKm(v, 1)
         "Best km" -> RunText.pace(v)
         "Max" -> String.format(Locale.US, "%.1f", v)
         else -> "${v.roundToInt()}"

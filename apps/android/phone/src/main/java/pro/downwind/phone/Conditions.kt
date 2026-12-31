@@ -54,6 +54,7 @@ import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SpotFeed
 import pro.downwind.wear.feed.Summary
 import pro.downwind.wear.feed.kn
+import pro.downwind.wear.feed.windUnit
 import pro.downwind.wear.feed.parts
 import java.time.Duration
 import java.time.Instant
@@ -177,7 +178,7 @@ fun PickCard(pick: Pick?, hours: List<ForecastHour>, alerts: List<pro.downwind.w
                         modifier = Modifier.padding(bottom = 2.dp))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("~${kn(w.peak)} kn${pick.peakDir?.let { " $it°" } ?: ""}", fontSize = 15.sp)
+                    Text("~${kn(w.peak)} ${windUnit()}${pick.peakDir?.let { " $it°" } ?: ""}", fontSize = 15.sp)
                     ClassBadge(pick.peakClass)
                 }
                 if (hours.isNotEmpty()) ClassStrip(hours)
@@ -200,7 +201,7 @@ fun PickCard(pick: Pick?, hours: List<ForecastHour>, alerts: List<pro.downwind.w
 private fun OtherLine(o: PickOption) {
     val w = o.window
     Text(
-        if (w != null) "${o.label} ${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, ~${kn(w.peak)} kn" else "${o.label}: not rideable",
+        if (w != null) "${o.label} ${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, ~${kn(w.peak)} ${windUnit()}" else "${o.label}: not rideable",
         color = Secondary, fontSize = 14.sp,
     )
 }

@@ -67,6 +67,7 @@ import pro.downwind.wear.record.HeadingSensor
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sqrt
+import pro.downwind.wear.feed.Units
 
 // Buoys on the phone (dwp #87): the Buoys tab's list and a buoy's screen.
 // Every view leads with the dominant swell (height, period, direction), then
@@ -102,7 +103,7 @@ val SwellTrend.color: Color
 
 /** "8.9 ft 14 s NW 309°" */
 fun buoyLine(h: Double?, p: Double?, d: Int?): String = listOfNotNull(
-    h?.let { "${one(it)} ft" },
+    h?.let { "${Units.current.height(it)}" },
     p?.let { "${Math.round(it)} s" },
     d?.let { "${Compass.name(it)} $it°" },
 ).joinToString(" ")

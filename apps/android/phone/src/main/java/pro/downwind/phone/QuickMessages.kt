@@ -59,6 +59,7 @@ import pro.downwind.wear.feed.QuickMessage
 import pro.downwind.wear.record.LiveSender
 import pro.downwind.wear.record.RunPrefs
 import java.util.UUID
+import pro.downwind.wear.feed.Units
 
 // Quick messages from a run (#63, #64): the rider's list, kept in RunPrefs
 // and sent to the watch with the run screen (Pairing). Mirrors
@@ -71,7 +72,7 @@ private const val HOLD_MS = 3_000
 /** Where a message waits out its Undo: not the sheet's, so closing the sheet doesn't stop it. */
 private val waits = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-private val HM = java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault())
+private val HM get() = java.time.format.DateTimeFormatter.ofPattern(Units.current.clockPattern, java.util.Locale.US).withZone(java.time.ZoneId.systemDefault())
 
 /** A message in its own color, its emoji first. */
 @Composable

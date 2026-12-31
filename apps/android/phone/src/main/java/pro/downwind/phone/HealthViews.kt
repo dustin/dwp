@@ -37,15 +37,16 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import pro.downwind.wear.feed.Units
 
 // The You page's Health extras card (HealthExtras.kt): when it last looked,
 // Send older workouts with its progress, the last two weeks of workouts with
 // where each stands, and All workouts by month. Drawn from the saved log
 // only, never from Health Connect itself. Same as apps/apple HealthViews.
 
-private val whenFmt = DateTimeFormatter.ofPattern("EEE yyyy-MM-dd HH:mm", Locale.US)
-private val dayFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
-private val clockFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
+private val whenFmt get() = DateTimeFormatter.ofPattern("EEE ${Units.current.dateTimePattern}", Locale.US)
+private val dayFmt get() = DateTimeFormatter.ofPattern(Units.current.datePattern, Locale.US)
+private val clockFmt get() = DateTimeFormatter.ofPattern(Units.current.clockPattern, Locale.US)
 
 private fun local(t: Double) = Instant.ofEpochMilli((t * 1000).toLong()).atZone(ZoneId.systemDefault())
 

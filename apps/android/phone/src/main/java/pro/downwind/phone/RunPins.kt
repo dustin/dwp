@@ -60,6 +60,7 @@ import pro.downwind.wear.feed.TrackPoint
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import pro.downwind.wear.feed.Units
 
 // The run page's pins (dwp #192): the ones the watch dropped and the ones
 // added here, with notes. Tap one for its sheet (a note, a move along the
@@ -70,7 +71,7 @@ import kotlin.math.roundToInt
 private fun pinTrack(track: List<TrackPoint>) = track.filter { !it.synthetic }.map { PinPoint(it.t, it.lat, it.lon) }
 
 /** "10:51:03 · 6.8 km", or the time alone when the km isn't known. */
-private fun pinWhen(p: RunPin) = RunText.clockSeconds(p.t) + (p.km?.let { String.format(Locale.US, " · %.1f km", it) } ?: "")
+private fun pinWhen(p: RunPin) = RunText.clockSeconds(p.t) + (p.km?.let { " · " + Units.current.distanceKm(it, 1) } ?: "")
 
 @Composable
 fun PinsSection(run: RunSummary, pins: List<RunPin>, track: List<TrackPoint>) {

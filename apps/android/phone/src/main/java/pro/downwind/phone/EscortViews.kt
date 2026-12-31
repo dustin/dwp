@@ -63,6 +63,7 @@ import pro.downwind.wear.feed.ESCORT_ICONS
 import pro.downwind.wear.feed.LiveTrails
 import pro.downwind.wear.feed.OutText
 import pro.downwind.wear.record.Recorder
+import pro.downwind.wear.feed.Units
 
 /** The live map's line about escort mode (#68): a button to start it, or what it's sharing and a Stop. Messages are a dialog (the panel's Messages); how the last one did is [SendBanner]. */
 @Composable
@@ -160,7 +161,7 @@ fun RiderStrip(with: List<LiveTrails.Trail>, here: OutRider.Pt?, now: Double) {
                             val (v, u) = Geo.distance(Geo.meters(h.lat, h.lon, s.last.lat, s.last.lon))
                             "$v $u ${Geo.compass(Geo.bearing(h.lat, h.lon, s.last.lat, s.last.lon))}"
                         },
-                        s.speed?.let { "${Math.round(it * 3.6)} km/h" },
+                        s.speed?.let { "${Units.current.speedWhole(it * 3.6)}" },
                     ).joinToString(" · ")
                 } ?: "—"
             }
@@ -265,7 +266,7 @@ private fun receiptBadge(h: EscortHint, rs: List<HintReceipt>, through: Boolean)
 }
 
 
-private val HM = java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault())
+private val HM get() = java.time.format.DateTimeFormatter.ofPattern(Units.current.clockPattern, java.util.Locale.US).withZone(java.time.ZoneId.systemDefault())
 
 /** All the saved messages (send; long press to edit or delete), a new one, and the ones sent with who acknowledged them. */
 @Composable

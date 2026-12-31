@@ -55,6 +55,7 @@ import pro.downwind.wear.feed.SwellForecast
 import pro.downwind.wear.feed.TideInfo
 import pro.downwind.wear.feed.Water
 import pro.downwind.wear.feed.kn
+import pro.downwind.wear.feed.windUnit
 import pro.downwind.wear.feed.one
 import pro.downwind.wear.feed.oneAbs
 import java.time.Duration
@@ -65,6 +66,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import pro.downwind.wear.feed.Units
 
 // A spot's page: the run rating, the top and bottom stations side by side, Wailea water,
 // tide, swell and forecast. Every number shows its age. Mirrors
@@ -259,7 +261,7 @@ private fun StationCard(role: String?, s: Station, now: Instant, modifier: Modif
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
                         T(kn(s.avg), 40.sp, bold = true)
-                        T(" kn", Small, Secondary, modifier = Modifier.padding(bottom = 6.dp))
+                        T(" ${windUnit()}", Small, Secondary, modifier = Modifier.padding(bottom = 6.dp))
                     }
                     WindDial(s.dir, classColor(s.windClass), Modifier.size(40.dp))
                 }
@@ -301,7 +303,7 @@ private fun LazyListScope.forecastItems(forecast: Forecast, now: Instant) {
             val w = forecast.window
             if (w != null) {
                 val d = forecast.hours.firstOrNull { it.ts == w.peakAt }?.dir
-                T("Rideable ${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, peak ~${kn(w.peak)} kn${d?.let { " $it°" } ?: ""}", Small, bold = true)
+                T("Rideable ${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, peak ~${kn(w.peak)} ${windUnit()}${d?.let { " $it°" } ?: ""}", Small, bold = true)
             } else if (forecast.hours.isNotEmpty()) {
                 T("Not rideable for the rest of today", Small)
             }
@@ -314,13 +316,13 @@ private fun LazyListScope.forecastItems(forecast: Forecast, now: Instant) {
         forecast.afternoons.forEach { a ->
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    T("${FeedTime.weekday(a.day, now)}  ${kn(a.avg)} kn ${a.dir}° ", Small)
+                    T("${FeedTime.weekday(a.day, now)}  ${kn(a.avg)} ${windUnit()} ${a.dir}° ", Small)
                     ClassBadge(a.windClass)
                 }
             }
         }
     }
-    item { T("Typically within ${kn(forecast.typicalError)} kn of the forecast", Tiny, Secondary) }
+    item { T("Typically within ${kn(forecast.typicalError)} ${windUnit()} of the forecast", Tiny, Secondary) }
 }
 
 @Composable
@@ -346,7 +348,7 @@ fun DaySection(day: ForecastDay, now: Instant) = Section {
     T(FeedTime.weekday(day.day, now), Small, bold = true, modifier = Modifier.padding(top = 4.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         day.afternoon?.let { a ->
-            T("${kn(a.avg)} kn ${a.dir}° ", Small)
+            T("${kn(a.avg)} ${windUnit()} ${a.dir}° ", Small)
             ClassBadge(a.windClass)
         }
     }
@@ -354,7 +356,7 @@ fun DaySection(day: ForecastDay, now: Instant) = Section {
     val w = day.window
     if (w != null) {
         val d = day.hours.firstOrNull { it.ts == w.peakAt }?.dir
-        T("${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, peak ~${kn(w.peak)} kn${d?.let { " $it°" } ?: ""}", Tiny)
+        T("${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, peak ~${kn(w.peak)} ${windUnit()}${d?.let { " $it°" } ?: ""}", Tiny)
     } else {
         T("Not rideable", Tiny, Secondary)
     }
@@ -408,7 +410,7 @@ fun TideSection(tide: TideInfo, now: Instant) = Section {
     val h = tide.height(now)
     Heading("Tide")
     if (h != null) {
-        T("${one(h.ft)} ft ${if (h.rising) "↑ rising" else "↓ falling"}", Small)
+        T("${Units.current.height(h.ft)} ${if (h.rising) "↑ rising" else "↓ falling"}", Small)
     } else {
         T("No prediction", Small, Secondary)
     }
@@ -418,14 +420,14 @@ fun TideSection(tide: TideInfo, now: Instant) = Section {
         T(enoughLine(tide, enough, h.ft, now), Small, if (h.ft >= enough) LiveColor else OldColor, bold = true)
     }
     tide.upcoming(now).take(2).forEach { t ->
-        T("${if (t.high) "High" else "Low"} ${FeedTime.clock(t.ts)} · ${one(t.ft)} ft", Small)
+        T("${if (t.high) "High" else "Low"} ${FeedTime.clock(t.ts)} · ${Units.current.height(t.ft)}", Small)
     }
 }
 
 /** "Enough water (1.5 ft) until 16:20" / "Under 1.5 ft until 23:29". */
 private fun enoughLine(tide: TideInfo, enough: Double, height: Double, now: Instant): String {
     val change = tide.enoughChange?.takeIf { c -> (FeedTime.instant(c) ?: Instant.MIN) > now }
-    val level = "${one(enough)} ft"
+    val level = "${Units.current.height(enough)}"
     return if (height >= enough) {
         change?.let { "Enough water ($level) until ${FeedTime.clock(it)}" } ?: "Enough water ($level)"
     } else {
@@ -514,13 +516,13 @@ fun SwellForecastSection(swell: SwellForecast, now: Instant) = Section {
         val isBig = d.hs >= big
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             T(FeedTime.weekday(d.day, now), Small, modifier = Modifier.width(56.dp))
-            T("${d.hs.roundToInt()} ft", Small, if (isBig) SwellUpColor else Color.White, bold = isBig)
+            T("${Units.current.heightWhole(d.hs)}", Small, if (isBig) SwellUpColor else Color.White, bold = isBig)
             T("  @ ${d.tp.roundToInt()} s", Small, Secondary)
             Spacer(Modifier.weight(1f))
             T("${Compass.downwindArrow(d.dp.roundToInt())} ${d.dp.roundToInt()}°", Small, Secondary)
         }
     }
-    T("Open-water height off Pauwela (PacIOOS wave model), each day's biggest hour 06:00–18:00. ${big.roundToInt()} ft or more is big.",
+    T("Open-water height off Pauwela (PacIOOS wave model), each day's biggest hour 06:00–18:00. ${Units.current.heightWhole(big)} or more is big.",
         Tiny, Secondary)
 }
 

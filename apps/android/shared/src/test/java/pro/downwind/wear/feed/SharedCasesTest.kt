@@ -31,6 +31,42 @@ class SharedCasesTest {
         Json.parseToJsonElement(javaClass.classLoader!!.getResource(name)!!.readText()).jsonObject
 
     @Test
+    fun units() {
+        val doc = testcase("units.json")
+        val rule = doc["rule"]!!.jsonObject
+        fun strings(e: JsonElement) = e.jsonObject.mapValues { it.value.jsonPrimitive.content }
+        fun doubles(e: JsonElement) = e.jsonObject.mapValues { it.value.jsonPrimitive.double }
+        assertEquals(Units.CHOICES, rule["choices"]!!.jsonObject.mapValues { it.value.jsonArray.map { v -> v.jsonPrimitive.content } })
+        assertEquals(Units.DEFAULTS, strings(rule["defaults"]!!))
+        assertEquals(Units.WIND_PER_KN, doubles(rule["wind_per_kn"]!!))
+        assertEquals(Units.SPEED_PER_KMH, doubles(rule["speed_per_kmh"]!!))
+        assertEquals(Units.DISTANCE_UNIT_M, doubles(rule["distance_unit_m"]!!))
+        assertEquals(Units.HEIGHT_PER_FT, doubles(rule["height_per_ft"]!!))
+        assertEquals(Units.LABELS, rule["labels"]!!.jsonObject.mapValues { strings(it.value) })
+        val cases = doc["cases"]!!.jsonArray.map { it.jsonObject }
+        assertTrue(cases.isNotEmpty())
+        for (c in cases) {
+            val name = c["name"]!!.jsonPrimitive.content
+            val u = Units.from(strings(c["prefs"]!!))
+            val input = c["input"]!!.jsonArray.map { (it as? JsonPrimitive)?.doubleOrNull }
+            val got = when (val fn = c["fn"]!!.jsonPrimitive.content) {
+                "wind" -> u.wind(input[0]!!, input[1]!!, input[2])
+                "windValue" -> u.windValue(input[0]!!)
+                "speed" -> u.speed(input[0]!!)
+                "distance" -> u.distance(input[0]!!)
+                "distanceRough" -> u.distanceRough(input[0]!!)
+                "pace" -> u.pace(input[0]!!)
+                "temperature" -> u.temperature(input[0]!!)
+                "height" -> u.height(input[0]!!)
+                "clock" -> u.clock(input[0]!!)
+                "date" -> u.date(input[0]!!)
+                else -> error("$name: no $fn")
+            }
+            assertEquals(name, c["expect"]!!.jsonPrimitive.content, got)
+        }
+    }
+
+    @Test
     fun foilIslands() {
         val doc = testcase("foil-islands.json")
         val rule = doc["rule"]!!.jsonObject

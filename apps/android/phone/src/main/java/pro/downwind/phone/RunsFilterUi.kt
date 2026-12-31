@@ -40,6 +40,7 @@ import pro.downwind.wear.feed.RunFilter
 import pro.downwind.wear.feed.RunSummary
 import pro.downwind.wear.feed.RunTotals
 import java.util.Locale
+import pro.downwind.wear.feed.Units
 
 // The Runs tab's search and filter chips (dwp #105). Mirrors the iPhone's
 // RunsTab.swift. The filter lives as long as the app does, so it's still
@@ -93,7 +94,7 @@ internal fun RunFilterChips(filter: RunFilter, set: (RunFilter) -> Unit, pick: (
 internal fun RunFilterTotals(shown: List<RunSummary>, all: Int, clear: () -> Unit) {
     val t = RunTotals.of(shown)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("${t.runs} of $all runs · ${String.format(Locale.US, "%.0f km", t.km)} · ${RunText.duration(t.seconds)}",
+        Text("${t.runs} of $all runs · ${Units.current.distanceKm(t.km, 0)} · ${RunText.duration(t.seconds)}",
             color = Secondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
         TextButton(onClick = clear) { Text("Clear all", fontSize = 13.sp) }
     }

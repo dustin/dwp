@@ -50,6 +50,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.roundToLong
+import pro.downwind.wear.feed.Units
 
 // The rider home at the top of the You page (dwp #106): totals for a year or
 // all time, the last six months as a calendar, km by month, the latest
@@ -69,6 +70,8 @@ internal object HomeText {
     /** 1,490 */
     fun count(v: Double): String = number.format(v.roundToLong())
     fun count(v: Int): String = number.format(v)
+    /** A total given in km, whole, in the person's distance unit: "1,466 km", "911 mi". */
+    fun km(v: Double): String = "${count(Units.current.distanceOf(v * 1000))} ${Units.current.distanceLabel}"
 
     /** "Thu 2026-11-19" for "2026-11-19". */
     fun day(key: String): String = runCatching {
@@ -104,8 +107,8 @@ fun RiderHomePanel(openCalendar: () -> Unit, openAchievements: () -> Unit, openR
         }
         GlanceRows(
             listOf(
-                listOf("Runs" to HomeText.count(t.runs), "Distance" to "${HomeText.count(t.km)} km", "Time" to "${HomeText.count(t.hours)} h"),
-                listOf("On foil" to "${HomeText.count(t.foilKm)} km", "Foil time" to "${HomeText.count(t.foilHours)} h", "Days out" to HomeText.count(t.days)),
+                listOf("Runs" to HomeText.count(t.runs), "Distance" to HomeText.km(t.km), "Time" to "${HomeText.count(t.hours)} h"),
+                listOf("On foil" to HomeText.km(t.foilKm), "Foil time" to "${HomeText.count(t.foilHours)} h", "Days out" to HomeText.count(t.days)),
             ),
         )
         Label("Calendar")
@@ -214,7 +217,7 @@ fun CalendarScreen(openRun: (String) -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text("${r.startBeach} → ${r.endBeach}", fontWeight = FontWeight.SemiBold)
                         Text(
-                            listOf(RunText.clock(r.start), String.format(Locale.US, "%.1f km", r.distanceKm), RunText.duration(r.durationSec))
+                            listOf(RunText.clock(r.start), Units.current.distanceKm(r.distanceKm, 1), RunText.duration(r.durationSec))
                                 .joinToString(" · "),
                             color = Secondary, fontSize = 12.sp,
                         )
@@ -231,7 +234,7 @@ fun CalendarScreen(openRun: (String) -> Unit) {
             ) {
                 Row {
                     Text("$y", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text("${HomeText.count(t.runs)} runs · ${HomeText.count(t.km)} km", color = Secondary, fontSize = 12.sp)
+                    Text("${HomeText.count(t.runs)} runs · ${HomeText.km(t.km)}", color = Secondary, fontSize = 12.sp)
                 }
                 RiderHome.halves(y, days).forEach { half ->
                     HeatGrid(half, selected) { d -> selected = if (selected == d) null else d }

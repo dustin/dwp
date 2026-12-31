@@ -19,6 +19,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import pro.downwind.wear.feed.Ack
 import pro.downwind.wear.feed.FeedClient
 import pro.downwind.wear.feed.MyRun
@@ -28,6 +30,7 @@ import pro.downwind.wear.feed.RunCmd
 import pro.downwind.wear.feed.RunHeader
 import pro.downwind.wear.feed.RunLog
 import pro.downwind.wear.feed.Spot
+import pro.downwind.wear.feed.Units
 import pro.downwind.wear.feed.runJson
 import java.io.File
 import java.net.HttpURLConnection
@@ -85,6 +88,61 @@ class Runs private constructor(private val context: Context) {
         if (adminState.value == admin) return
         adminState.value = admin
         prefs.edit().putBoolean("admin", admin).apply()
+    }
+
+    private val unitsState by lazy {
+        MutableStateFlow(unitsIn(prefs.getString("units", null)).also { Units.current = it })
+    }
+
+    /**
+     * How numbers read for this person (dwp #255): kept, so the first draw
+     * has them; dwp-api's (any reply's state.units) once heard, so all their
+     * devices agree. A change made here waits in "units-unsent" until
+     * dwp-api has it, and wins over what a reply says until then.
+     */
+    val units: StateFlow<Units> by lazy { unitsState.asStateFlow() }
+
+    private val UNITS_MAP = MapSerializer(String.serializer(), String.serializer())
+
+    private fun unitsIn(text: String?): Units = text?.let {
+        runCatching { Units.from(runJson.decodeFromString(UNITS_MAP, it)) }.getOrNull()
+    } ?: Units()
+
+    private fun keepUnits(u: Units) {
+        Units.current = u
+        if (unitsState.value == u) return
+        unitsState.value = u
+        prefs.edit().putString("units", runJson.encodeToString(UNITS_MAP, u.toMap())).apply()
+    }
+
+    /** What a reply's state says, unless a change of mine hasn't reached dwp-api yet. */
+    fun heardUnits(units: Map<String, String>) {
+        if (prefs.getString("units-unsent", null) != null) return
+        keepUnits(Units.from(units))
+    }
+
+    /** The person picked new units: kept at once, sent in the background. */
+    fun setUnits(u: Units) {
+        keepUnits(u)
+        prefs.edit().putString("units-unsent", runJson.encodeToString(UNITS_MAP, u.toMap())).apply()
+        scope.launch { sendUnits() }
+    }
+
+    @Serializable
+    private data class UnitsBody(val key: String, val units: Map<String, String>)
+
+    /** The unsent change, if any: kept until dwp-api answers (or refuses it). */
+    private suspend fun sendUnits() {
+        val unsent = prefs.getString("units-unsent", null) ?: return
+        val id = lock.withLock { identity.load() } ?: return
+        val body = runJson.encodeToString(UnitsBody.serializer(),
+            UnitsBody(id.publicKey, unitsIn(unsent).toMap())).toByteArray()
+        val sig = Base64.encodeToString(Ed25519Sign(id.privateKey).sign(body), Base64.NO_WRAP)
+        val (status, _) = post(body, sig, AppApi.app("units")) ?: return
+        if (status == 200 || status == 400) {
+            // only if no newer change came while this one was on its way
+            if (prefs.getString("units-unsent", null) == unsent) prefs.edit().remove("units-unsent").apply()
+        }
     }
 
     fun mine(spot: Spot, now: Instant): List<MyRun> = state.value.mine(spot, RunClock.day(now))
@@ -215,6 +273,7 @@ class Runs private constructor(private val context: Context) {
     suspend fun flush() {
         if (!sendLock.tryLock()) return
         try {
+            sendUnits() // a units change that didn't get there before
             lock.withLock {
                 state.value = state.value.prune(Instant.now())
                 save()
@@ -244,6 +303,7 @@ class Runs private constructor(private val context: Context) {
                             val cur = identity.load() ?: return
                             val (log, issued) = state.value.heard(ack.state.account).acked(ack.acked, cur.seq)
                             ack.state.admin?.let { heardAdmin(it) }
+                            ack.state.units?.let { heardUnits(it) }
                             state.value = log.vouched(vouching).synced(ack.state.mine)
                             if (vouching != null) prefs.edit().putStringSet("vouched", vouched() + vouching).apply()
                             if (issued != cur.seq) identity.save(cur.copy(seq = issued))
@@ -259,9 +319,9 @@ class Runs private constructor(private val context: Context) {
         }
     }
 
-    private suspend fun post(body: ByteArray, sig: String): Pair<Int, String>? = withContext(Dispatchers.IO) {
+    private suspend fun post(body: ByteArray, sig: String, url: String = API): Pair<Int, String>? = withContext(Dispatchers.IO) {
         runCatching {
-            val conn = URL(API).openConnection() as HttpURLConnection
+            val conn = URL(url).openConnection() as HttpURLConnection
             try {
                 conn.requestMethod = "POST"
                 conn.doOutput = true

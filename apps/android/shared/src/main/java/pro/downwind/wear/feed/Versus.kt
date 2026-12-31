@@ -113,15 +113,15 @@ data class VersusRow(
         if (v == null || !v.isFinite()) return "–"
         return when (unit) {
             Unit.COUNT -> GearCard.text(v, GearUnit.COUNT)
-            Unit.KM -> "${GearCard.text(v, GearUnit.COUNT)} km"
-            Unit.KM1 -> String.format(Locale.US, "%.1f km", v)
+            Unit.KM -> Units.current.let { u -> "${GearCard.text(u.distanceOf(v * 1000), GearUnit.COUNT)} ${u.distanceLabel}" }
+            Unit.KM1 -> Units.current.distanceKm(v, 1)
             Unit.HOURS -> "${GearCard.text(v, GearUnit.COUNT)} h"
-            Unit.KMH -> String.format(Locale.US, "%.1f km/h", v)
+            Unit.KMH -> Units.current.speed(v)
             Unit.PERCENT -> String.format(Locale.US, "%.0f%%", v * 100)
             Unit.BPM -> "${v.roundToInt()} bpm"
             Unit.DECIMAL -> String.format(Locale.US, "%.1f", v)
             Unit.KNOTS -> String.format(Locale.US, "%.0f kn", v)
-            Unit.SEGMENT_KM -> String.format(Locale.US, "%.1f km", v / 1000)
+            Unit.SEGMENT_KM -> Units.current.distanceKm(v / 1000, 1)
         }
     }
 

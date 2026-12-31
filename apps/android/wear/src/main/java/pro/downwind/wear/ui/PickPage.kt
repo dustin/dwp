@@ -27,6 +27,7 @@ import pro.downwind.wear.feed.PickOption
 import pro.downwind.wear.feed.Counts
 import pro.downwind.wear.feed.SurfAlert
 import pro.downwind.wear.feed.kn
+import pro.downwind.wear.feed.windUnit
 import java.time.Instant
 
 /**
@@ -63,7 +64,7 @@ fun PickPage(
                         Text(label, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
                         Text("${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("~${kn(w.peak)} kn${pick.peakDir?.let { " $it°" } ?: ""}", fontSize = 12.sp)
+                            Text("~${kn(w.peak)} ${windUnit()}${pick.peakDir?.let { " $it°" } ?: ""}", fontSize = 12.sp)
                             ClassBadge(pick.peakClass)
                         }
                         if (hours.isNotEmpty()) ClassStrip(hours)
@@ -103,7 +104,7 @@ private fun OtherLine(o: PickOption) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         val w = o.window
         Text(
-            if (w != null) "${o.label} ${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, ~${kn(w.peak)} kn" else "${o.label}: not rideable",
+            if (w != null) "${o.label} ${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, ~${kn(w.peak)} ${windUnit()}" else "${o.label}: not rideable",
             color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center,
         )
         o.surf?.takeIf { it.isNotEmpty() }?.let { SurfLine("⚠ ${o.label} has a ${it.joinToString(", ")}") }

@@ -43,6 +43,7 @@ import pro.downwind.wear.feed.Edit
 import pro.downwind.wear.feed.RunDetail
 import pro.downwind.wear.feed.RunSummary
 import java.util.Locale
+import pro.downwind.wear.feed.Units
 
 // The run map's controls (dwp #142), as on iPhone (apps/apple/Phone/RunTrim.swift):
 // one small column on the map, the same on the run page and full screen.
@@ -202,7 +203,7 @@ private fun TrimSheet(run: RunSummary, trim: RunDetail.Trim, sent: () -> Unit) {
         return "$end: ${RunText.duration(cut.seconds)} cut$how"
     }
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (trim.trimmed) "Trimmed ${RunText.duration(trim.seconds)} · ${String.format(Locale.US, "%.2f km", trim.distance / 1000)}"
+        Text(if (trim.trimmed) "Trimmed ${RunText.duration(trim.seconds)} · ${Units.current.distanceKm(trim.distance / 1000, 2)}"
              else "Not trimmed", fontSize = 19.sp, fontWeight = FontWeight.Bold)
         line("Start", trim.head, run.startBeach)?.let { Text(it, color = Secondary, fontSize = 14.sp) }
         line("Finish", trim.tail, run.endBeach)?.let { Text(it, color = Secondary, fontSize = 14.sp) }

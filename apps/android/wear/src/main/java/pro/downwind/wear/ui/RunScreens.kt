@@ -120,6 +120,7 @@ import pro.downwind.wear.record.OutNow
 import pro.downwind.wear.record.Recorder
 import pro.downwind.wear.record.RunPrefs
 import pro.downwind.wear.record.RunUploads
+import pro.downwind.wear.feed.Units
 
 // The run screens, as on the Apple Watch (apps/apple/App/RunViews.swift): Start,
 // the run pages, hold-to-stop, and the summary.
@@ -800,7 +801,7 @@ private fun HintView(hint: HintNow, heading: Double?, course: Double?, dismiss: 
 @Composable
 private fun LandAskView(beach: String, meters: Double, seconds: Double) {
     val s = seconds.toInt()
-    val dist = if (meters < 1000) "${(meters / 10).roundToInt() * 10} m" else String.format(Locale.US, "%.1f km", meters / 1000)
+    val dist = Units.current.distanceRough(meters)
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize().background(Color.Black),
         state = rememberScalingLazyListState(),
@@ -1131,7 +1132,7 @@ fun SummaryScreen(rec: Recorder.State) {
         item { Text("Run saved", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
         item {
             val km = (u?.summary?.meters ?: rec.meters) / 1000
-            Text(String.format(Locale.US, "%.1f km", km), fontSize = 32.sp, fontWeight = FontWeight.Bold)
+            Text(Units.current.distanceKm(km, 1), fontSize = 32.sp, fontWeight = FontWeight.Bold)
         }
         item { Text(facts(rec, u), fontSize = 11.sp, color = Secondary, textAlign = TextAlign.Center) }
         item {
@@ -1154,7 +1155,7 @@ private fun facts(rec: Recorder.State, u: Upload?): String {
     val started = rec.header?.started
     val ended = rec.ended
     if (started != null && ended != null) out += RunText.clock(ended - started)
-    rec.best?.let { out += String.format(Locale.US, "top %.1f km/h", it * 3.6) }
+    rec.best?.let { out += "top " + Units.current.speed(it * 3.6) }
     if (rec.beats > 0) out += "avg HR ${(rec.beatSum / rec.beats).toInt()}"
     if (out.isEmpty()) u?.summary?.duration?.let { out += RunText.clock(it) }
     return out.joinToString(" · ")
@@ -1170,7 +1171,7 @@ fun RecentRuns(uploads: List<Upload>, notLinked: Boolean) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(u.fileName.removeSuffix(".gpx"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 val sub = listOfNotNull(
-                    u.summary?.let { String.format(Locale.US, "%.1f km", it.meters / 1000) },
+                    u.summary?.let { Units.current.distanceKm(it.meters / 1000, 1) },
                     u.summary?.duration?.let { "${Math.round(it / 60)} min" },
                 ).joinToString(" · ")
                 if (sub.isNotEmpty()) Text(sub, fontSize = 10.sp, color = Secondary)

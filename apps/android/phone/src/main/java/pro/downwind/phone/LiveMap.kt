@@ -87,6 +87,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
+import pro.downwind.wear.feed.Units
 
 // Everyone live on one map, like downwind.pro/live.html
 // (web/lib/components/live-map.js) and the iPhone's LiveMap.swift: each
@@ -129,8 +130,8 @@ internal val SATELLITE_STYLE = """
 internal fun hex(c: Color): String = String.format("#%06X", c.toArgb() and 0xFFFFFF)
 
 private val hst = ZoneId.of("Pacific/Honolulu")
-private val clock = DateTimeFormatter.ofPattern("HH:mm", Locale.US).withZone(hst)
-private val dayClock = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US).withZone(hst)
+private val clock get() = DateTimeFormatter.ofPattern(Units.current.clockPattern, Locale.US).withZone(hst)
+private val dayClock get() = DateTimeFormatter.ofPattern(Units.current.dateTimePattern, Locale.US).withZone(hst)
 
 private fun at(f: DateTimeFormatter, t: Double): String = f.format(Instant.ofEpochMilli((t * 1000).toLong()))
 
@@ -707,11 +708,12 @@ private fun RiderCard(
             t.heading?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             // Five equal columns, each a number over its unit: never wrapped.
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Num(st.speed?.let { String.format(Locale.US, "%.1f", it * 3.6) }, "km/h")
-                Num(st.max5?.let { String.format(Locale.US, "%.1f", it * 3.6) }, "max 5′")
+                val u = Units.current
+                Num(st.speed?.let { u.speedNum(it * 3.6) }, u.speedLabel)
+                Num(st.max5?.let { u.speedNum(it * 3.6) }, "max 5′")
                 Num(st.hr?.toString(), "bpm")
-                Num(String.format(Locale.US, "%.1f", st.meters / 1000), "km")
-                Num(RunText.clock(st.seconds), "time")
+                Num(Units.fixed(u.distanceOf(st.meters), 1), u.distanceLabel)
+                Num(RunText.duration(st.seconds), "time")
             }
             if (me != null && bearing != null) {
                 val km = Geo.meters(me.first, me.second, st.last.lat, st.last.lon) / 1000

@@ -22,7 +22,9 @@ import pro.downwind.wear.feed.PickOption
 import pro.downwind.wear.feed.RideWindow
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.WindClass
+import pro.downwind.wear.feed.Units
 import pro.downwind.wear.feed.kn
+import pro.downwind.wear.feed.windUnit
 import java.time.Duration
 import java.time.Instant
 
@@ -64,7 +66,7 @@ object PickData {
     fun hours(w: RideWindow): String = "${FeedTime.clock(w.from).take(2)}–${FeedTime.clock(w.to).take(2)}"
 
     fun otherLine(o: PickOption): String =
-        o.window?.let { "${o.label} ${FeedTime.clock(it.from)}–${FeedTime.clock(it.to)} ~${kn(it.peak)} kn" } ?: "${o.label}: not rideable"
+        o.window?.let { "${o.label} ${FeedTime.clock(it.from)}–${FeedTime.clock(it.to)} ~${kn(it.peak)} ${windUnit()}" } ?: "${o.label}: not rideable"
 
     /** For today's pick, or null for none (no forecast yet, or it's yesterday's). */
     fun data(pick: Pick?, type: ComplicationType, tap: PendingIntent? = null): ComplicationData? {
@@ -77,7 +79,7 @@ object PickData {
             else -> "Nothing rideable"
         }
         val desc = plain(
-            if (w != null && label != null) "Today's pick: $label ${FeedTime.clock(w.from)} to ${FeedTime.clock(w.to)}, about ${kn(w.peak)} knots"
+            if (w != null && label != null) "Today's pick: $label ${FeedTime.clock(w.from)} to ${FeedTime.clock(w.to)}, about ${kn(w.peak)} ${Units.current.windLabel}"
             else "Today's pick: ${none.lowercase()}",
         )
         val deg = pick?.peakDir?.let { " $it°" } ?: ""
@@ -95,7 +97,7 @@ object PickData {
 
             ComplicationType.LONG_TEXT -> {
                 val text = if (w != null && label != null) {
-                    "Pick: $label ${hours(w)} ~${kn(w.peak)} kn$deg ${pick?.peakClass?.label ?: ""}".trim()
+                    "Pick: $label ${hours(w)} ~${kn(w.peak)} ${windUnit()}$deg ${pick?.peakClass?.label ?: ""}".trim()
                 } else {
                     "Pick: $none"
                 }

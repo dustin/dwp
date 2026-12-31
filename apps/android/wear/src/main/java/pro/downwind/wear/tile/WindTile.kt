@@ -29,6 +29,7 @@ import pro.downwind.wear.feed.SpotFeed
 import pro.downwind.wear.feed.WindClass
 import pro.downwind.wear.feed.argbOrGrey
 import pro.downwind.wear.feed.kn
+import pro.downwind.wear.feed.windUnit
 import pro.downwind.wear.ui.MainActivity
 import java.time.Duration
 import java.time.Instant
@@ -106,7 +107,7 @@ object WindTiles {
             else -> {
                 val stale = fresh == Freshness.STALE
                 val color = if (stale) GREY else lead.windClass.argbOrGrey()
-                col.addContent(text("${kn(lead.avg)} kn", 40f, color, bold = true))
+                col.addContent(text("${kn(lead.avg)} ${windUnit()}", 40f, color, bold = true))
                 lead.dir?.let { d ->
                     col.addContent(text("${Compass.downwindArrow(d)} $d° ${Compass.name(d)}", 18f, if (stale) GREY else WHITE))
                 }

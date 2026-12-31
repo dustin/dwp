@@ -44,7 +44,7 @@ data class SwellHeadsUp(
 @Serializable
 data class SwellHour(val t: String, val hs: Double, val tp: Double, val dp: Double) {
     /** "15 ft @ 18 s" */
-    val line: String get() = "${hs.roundToInt()} ft @ ${tp.roundToInt()} s"
+    val line: String get() = "${Units.current.heightWhole(hs)} @ ${tp.roundToInt()} s"
 }
 
 @Serializable

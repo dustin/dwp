@@ -92,6 +92,9 @@ import java.net.URL
 import java.time.Instant
 import java.util.Locale
 import kotlin.math.abs
+import pro.downwind.wear.feed.kn
+import pro.downwind.wear.feed.windUnit
+import pro.downwind.wear.feed.Units
 
 // The conditions pages' cams, wind history and tides (dwp #109), from the
 // files the site reads, cached on the phone with short timeouts: each page
@@ -340,9 +343,9 @@ private fun NewestReading(site: String, r: WindReading, now: Double, quality: Wi
                 Text("↓", color = arrow, fontSize = 34.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.alignByBaseline().rotate(dir.toFloat()))
             }
-            Text("%.0f".format(r.wavg ?: 0.0), color = text, fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
+            Text(kn(r.wavg ?: 0.0), color = text, fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.alignByBaseline())
-            Text("kn" + (r.wgust?.let { " g%.0f".format(it) } ?: ""), color = text, fontSize = 20.sp,
+            Text(windUnit() + (r.wgust?.let { " g${kn(it)}" } ?: ""), color = text, fontSize = 20.sp,
                 modifier = Modifier.alignByBaseline())
             r.wdir?.let { dir ->
                 val d = Math.round(dir).toInt()
@@ -558,7 +561,7 @@ fun TidesScreen() {
 private fun tideSummary(spot: TideSpot, ts: List<TideTurn>, now: Double): String {
     val h = TideCurve.height(ts, now) ?: return ""
     val rising = (TideCurve.height(ts, now + 600) ?: h) > h
-    var s = String.format(Locale.US, "%.1f ft, %s", h, if (rising) "rising" else "falling")
+    var s = String.format(Locale.US, "%s, %s", Units.current.height(h), if (rising) "rising" else "falling")
     val enough = spot.enough
     if (enough != null) {
         TideCurve.crossings(ts, enough).firstOrNull { it.first > now }?.let { s += " · enough ${if (h >= enough) "until" else "from"} ${RunText.clock(it.first)}" }

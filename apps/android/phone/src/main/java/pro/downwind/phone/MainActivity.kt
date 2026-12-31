@@ -98,6 +98,7 @@ sealed interface Screen {
     data object Editor : Screen
     data object RiderColors : Screen
     data object MapEmoji : Screen
+    data object Units : Screen
     /** You → Messages: the quick messages a run can send (#64). */
     data object Messages : Screen
     /** The crews this phone's rider is in, then the two that cover everyone. */
@@ -316,7 +317,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                             openAchievements = { stack.add(Screen.Achievements) },
                             openEquipment = { stack.add(Screen.Equipment) }, openVersus = { stack.add(Screen.Versus) },
                             editEmoji = { stack.add(Screen.MapEmoji) }, openAdmin = { stack.add(Screen.Admin) },
-                            editMessages = { stack.add(Screen.Messages) },
+                            editMessages = { stack.add(Screen.Messages) }, openUnits = { stack.add(Screen.Units) },
                         )
                     }
                     is Screen.Detail -> Framed("Upload", back) {
@@ -382,6 +383,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     Screen.AdminCrews -> Framed("Crews", back) { AdminCrewsScreen { stack.add(Screen.AdminCrew(it)) } }
                     is Screen.AdminCrew -> Framed("Crew", back) { AdminCrewScreen(top.id, back) }
                     Screen.MapEmoji -> Framed("Map emoji", back) { MapEmojiScreen() }
+                    Screen.Units -> Framed("Units", back) { UnitsScreen() }
                     Screen.Messages -> Framed("Messages", back) { QuickMessagesScreen() }
                     Screen.Crews -> Framed("Notifications", back) { CrewsScreen(open = { stack.add(Screen.Crew(it)) }) }
                     is Screen.Crew -> {
@@ -438,7 +440,7 @@ private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
                     openAchievements = { open(Screen.Achievements) },
                     openEquipment = { open(Screen.Equipment) }, openVersus = { open(Screen.Versus) },
                     editEmoji = { open(Screen.MapEmoji) }, openAdmin = { open(Screen.Admin) },
-                    editMessages = { open(Screen.Messages) },
+                    editMessages = { open(Screen.Messages) }, openUnits = { open(Screen.Units) },
                 )
             }
         }
