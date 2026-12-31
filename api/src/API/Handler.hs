@@ -639,6 +639,8 @@ recordsPost = do
   body <- bounded (1024 * 1024)
   rs <- maybe (refuse status400 shape) pure (decodeStrict body >>= asObject >>= field "records" >>= asList >>= traverse recordOf)
   new <- lift (addRecords rs =<< now)
+  -- a new rating round may tell the apps about the conditions (dwp #139)
+  when (new > 0 && any (\(kind, _, _) -> kind == "rating") rs) (lift wakePush)
   json (object ["acked" .= length rs, "new" .= new])
   where
     shape = "body is {records: [{kind, stamp, body}]}, kind one of rating, alerts, swell"

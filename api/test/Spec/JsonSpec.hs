@@ -162,7 +162,7 @@ spec = do
           { target = Target Apns "pro.downwind.app" "abcdef0123"
           , registered = Flags Ignore Notify Ignore Ignore Notify
           , unregistered = Flags Ignore Ignore Notify Ignore Notify
-          , unregisteredHelp = False, runs = Nothing, unregisteredRuns = Nothing }
+          , unregisteredHelp = False, runs = Nothing, unregisteredRuns = Nothing, conditions = Nothing }
       toJSON Notify `shouldBe` Bool True
       toJSON Ignore `shouldBe` Bool False
 

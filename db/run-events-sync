@@ -270,7 +270,7 @@ TABLES = [
       c("unregistered_started", "BOOLEAN"), c("unregistered_ended", "BOOLEAN"),
       c("unregistered_messages", "BOOLEAN"), c("unregistered_help", "BOOLEAN"),
       c("runs", "VARCHAR"), c("activities", "LIST"), c("unregistered_runs", "VARCHAR"),
-      c("unregistered_activities", "LIST")], []),
+      c("unregistered_activities", "LIST"), c("conditions_kihei", "INTEGER"), c("conditions_ns", "INTEGER")], []),
     ("push_asks", "push_asks",
      [c("device", "VARCHAR"), c("rider", "VARCHAR"), c("minutes", "INTEGER"), c("day", "DATE"),
       c("fired", "DATE")], []),

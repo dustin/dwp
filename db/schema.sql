@@ -1006,7 +1006,9 @@ CREATE TABLE push_devices(
   runs VARCHAR,            -- downwind | all, for "any registered user" (dwp #116)
   activities VARCHAR[],    -- null: any
   unregistered_runs VARCHAR,
-  unregistered_activities VARCHAR[]
+  unregistered_activities VARCHAR[],
+  conditions_kihei INTEGER, -- conditions alerts wanted from this level up (dwp #139): 0 off, 1 worth considering, 2 looking good, 3 really good
+  conditions_ns INTEGER     -- the same, for the north shore
 );
 CREATE TABLE push_asks(
   device VARCHAR,

@@ -22,6 +22,7 @@ import qualified Data.ByteString            as BS
 import qualified Data.ByteString.Base64.URL as B64
 import           Data.IORef                 (IORef, modifyIORef', newIORef,
                                              readIORef)
+import qualified Data.Map.Strict            as M
 import           Data.Text                  (Text)
 import qualified Data.Text                  as T
 import qualified Data.Text.Encoding         as TE
@@ -33,6 +34,8 @@ import           FX.Store                   (pushDevices)
 import           FX.Wake                    (waitWoken)
 import           Push.Jwt                   (es256)
 import           Push.Loop                  (Sender, pushTick, tellExports)
+import           Push.Conditions            (Kind (..), Rating (..), Side (..),
+                                             announcements)
 import           Push.Notice
 import           Push.Replies               (Outcome (..), apnsOutcome,
                                              fcmOutcome)
@@ -64,7 +67,40 @@ spec = do
       live w secretA [-60, -30] []
       ticks w (later 3600 now0) `shouldReturn` []
 
-  describe "plans" do
+  -- dwp #139
+  describe "conditions" do
+    it "climbs through the levels once each, quietly back after a drop, and drops off once" do
+      let r t k n = Rating (later (t * 60) noon) False (M.fromList [(Kihei, k), (NorthShore, n)])
+          told = map (\a -> (a.kind, map fst a.sides)) . announcements
+      told [r 0 1.6 0, r 10 1.7 0, r 20 2.9 0, r 30 3.9 0, r 40 3.5 0, r 50 0.5 0]
+        `shouldBe` [(Consider, [Kihei]), (Good, [Kihei]), (Really, [Kihei]), (Off, [Kihei])]
+      -- back within the hour: quietly, and no second dropping off
+      told [r 0 2.9 0, r 10 0.5 0, r 20 2.9 0, r 30 0.5 0]
+        `shouldBe` [(Good, [Kihei]), (Off, [Kihei])]
+      -- both at once, in one alert
+      told [r 0 3.0 3.1] `shouldBe` [(Good, [Kihei, NorthShore])]
+      -- nightfall ends the day without a dropping off
+      told [r 0 3.0 0, Rating (later 600 noon) True M.empty] `shouldBe` [(Good, [Kihei])]
+
+    it "tells only a looking good in the morning, and worth considering once it's over" do
+      let morning = timestamp t0 -- 10:00 HST
+          r t k = Rating (later (t * 60) morning) False (M.fromList [(Kihei, k), (NorthShore, 0)])
+      map (.kind) (announcements [r 0 1.6, r 30 1.6, r 70 1.6]) `shouldBe` [Consider]
+      map (.at) (announcements [r 0 1.6, r 30 1.6, r 70 1.6]) `shouldBe` [later 4200 morning]
+      map (.kind) (announcements [r 0 2.9, r 10 0.2]) `shouldBe` [Good]
+
+    it "tells each device what it picked, from the rating rounds dwp-api keeps" do
+      w <- newWorld
+      register w fan [("started", Bool False), ("ended", Bool False), ("conditions", object ["kihei" .= ("good" :: Text)])]
+      register w secretB [("started", Bool False), ("ended", Bool False), ("conditions", object ["ns" .= ("consider" :: Text)])]
+      rating w "2026-12-01T10:00:00-10:00" 3.0 0
+      ticks w now0 `shouldReturn` [(deviceFor fan, "🤙 Kīhei is looking good (8/10)")]
+      ticks w now0 `shouldReturn` []
+      rating w "2026-12-01T10:10:00-10:00" 4.0 1.6
+      -- the north shore's worth considering waits for the morning to end
+      ticks w (later 600 now0) `shouldReturn` [(deviceFor fan, "🔥 Kīhei is really good now (10/10)")]
+
+
     it "tells who follows plans once a going has settled, once" do
       w <- newWorld
       walter w secretA
@@ -423,6 +459,17 @@ crewIdOf w name = do
   case rows of
     (r : _) -> pure (col "id" r)
     [] -> fail ("no crew " <> T.unpack name)
+
+-- | A rating round, as live/rating sends it: Kīhei's and the north shore's
+-- scores (0 to 4) at a stamp.
+rating :: World -> Text -> Double -> Double -> IO ()
+rating w stamp k n = void $ rawPost w [("Authorization", "Bearer sekrit")] "/backend/records" $ encode $ object
+  [ "records" .= [object [ "kind" .= ("rating" :: Text), "stamp" .= stamp
+                         , "body" .= object ["rating" .= object ["stamp" .= stamp, "kihei" .= k, "ns" .= n, "rec" .= ("kihei" :: Text)]] ]] ]
+
+-- | Noon HST on the tests' day: past the morning.
+noon :: Timestamp
+noon = later 7200 (timestamp t0)
 
 bot :: World -> Text -> [Pair] -> IO ()
 bot w kind fields = runIn w (handleCommand kind (encode (object (("id" .= ("c1" :: Text)) : fields)))) `shouldReturn` Right ()

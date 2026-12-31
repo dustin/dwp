@@ -146,7 +146,8 @@ spec = do
       [ "device", "platform", "app", "token", "started", "ended", "updated"
       , "messages", "help", "arriving", "going"
       , "unregistered_going", "unregistered_started", "unregistered_ended", "unregistered_messages"
-      , "unregistered_help", "runs", "activities", "unregistered_runs", "unregistered_activities" ]
+      , "unregistered_help", "runs", "activities", "unregistered_runs", "unregistered_activities"
+      , "conditions_kihei", "conditions_ns" ]
     column db "push_devices" "token" `shouldReturn` (["tok"] :: [Text])
 
   it "is a no-op on a file that is already up to date" do

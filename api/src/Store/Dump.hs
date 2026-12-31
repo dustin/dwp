@@ -62,7 +62,7 @@ spec = \case
   "push_devices" -> Just (whole
     "SELECT device, platform, app, started, ended, updated, messages, help, arriving, going,\
     \ unregistered_going, unregistered_started, unregistered_ended, unregistered_messages, unregistered_help,\
-    \ runs, activities, unregistered_runs, unregistered_activities FROM push_devices")
+    \ runs, activities, unregistered_runs, unregistered_activities, conditions_kihei, conditions_ns FROM push_devices")
   "push_asks" -> Just (whole "SELECT * FROM push_asks")
   "exports" -> Just (whole
     "SELECT id, device, rider, requested, state, taken, finished, platform, app, url, expires, runs, size, why, notified FROM exports")

@@ -21,6 +21,7 @@ import           API.Crews       (CrewChange (..), CrewId (..), CrewRoster, Crew
 import           API.Types       (Device (..), Notify (..), Rider (..))
 import           Data.Either     (rights)
 import           Data.Foldable   (for_)
+import           Data.Maybe      (fromMaybe)
 import           Data.List       (find)
 import qualified Data.UUID.V4    as UUID4
 import           Data.Text       (Text)
@@ -134,8 +135,11 @@ views c who r = do
     -- is off for both virtual crews (help included: it has nowhere to go)
     flagsOf go st en me he s = maybe mempty five s
       where
+        -- unregistered_help is null for a device an older app registered:
+        -- as help, as the push loop reads it
         five row = Flags (asNotify (col go row)) (asNotify (col st row))
-                         (asNotify (col en row)) (asNotify (col me row)) (asNotify (col he row))
+                         (asNotify (col en row)) (asNotify (col me row))
+                         (asNotify (fromMaybe (col "help" row) (col he row)))
 
 asNotify :: Bool -> Notify
 asNotify = \case
