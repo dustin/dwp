@@ -40,6 +40,8 @@ REQUIRED = [
     ("migrate-notification-filters.sql", "push_devices", "conditions_kihei"),
     ("migrate-notification-filters.sql", "push_devices", "conditions_ns"),
     ("migrate-display-units.sql", "app_display_units", None),
+    ("migrate-motion.sql", "motion_captures", None),
+    ("migrate-motion.sql", "motion_samples", None),
 ]
 
 
