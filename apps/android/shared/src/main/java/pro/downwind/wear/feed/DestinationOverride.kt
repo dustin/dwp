@@ -74,9 +74,13 @@ object DestinationOverrides {
      * What the picker lists for a rider: beaches within [within] m of where they are, those ahead (within 90° of
      * their course over the last half minute) first, each part nearest first. Not moving: all by distance.
      */
-    fun choices(t: LiveTrails.Trail, beaches: List<Beach>, within: Double = 30_000.0): List<Choice> {
-        val b = t.points.lastOrNull() ?: return emptyList()
-        val a = t.points.lastOrNull { b.t - it.t >= 30 } ?: t.points.first()
+    fun choices(t: LiveTrails.Trail, beaches: List<Beach>, within: Double = 30_000.0): List<Choice> =
+        choices(t.points, beaches, within)
+
+    /** The same from a rider's points (oldest first): the watch has only their last minute or so (OutRider.recent). */
+    fun choices(points: List<OutRider.Pt>, beaches: List<Beach>, within: Double = 30_000.0): List<Choice> {
+        val b = points.lastOrNull() ?: return emptyList()
+        val a = points.lastOrNull { b.t - it.t >= 30 } ?: points.first()
         val course = if (Geo.meters(a.lat, a.lon, b.lat, b.lon) > 30) Geo.bearing(a.lat, a.lon, b.lat, b.lon) else null
         return beaches.mapNotNull { beach ->
             val m = Geo.meters(b.lat, b.lon, beach.lat, beach.lon)

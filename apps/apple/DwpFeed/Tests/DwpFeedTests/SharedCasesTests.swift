@@ -381,6 +381,14 @@ final class SharedCasesTests: XCTestCase {
                 if let a = e.kmh, let b = w.kmh { XCTAssertEqual(a, b, accuracy: 1e-9, name) }
                 XCTAssertEqual(e.minutes, w.minutes, name)
             }
+            // The watch's Who's out rows show the same (#136, from its recent points).
+            var board = OutBoard()
+            board.riders = [OutRider(rider: rider, session: t.session, recent: t.points, state: t.state,
+                                     destination: t.ridersDestination, eta: t.ridersEta)]
+            let row = try XCTUnwrap(board.rows(from: nil, now: now, me: nil, beaches: [],
+                                               picks: try XCTUnwrap(decode([String: DestinationOverride].self, c["overrides"]))).first, name)
+            XCTAssertEqual(row.picked, expect["overridden"] as! Bool, name)
+            XCTAssertEqual(row.heading, row.ended ? nil : LiveFeed.Eta.text(got.destination, got.eta), name)
         }
     }
 

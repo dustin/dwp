@@ -184,6 +184,89 @@ struct EscortCrewBadge: View {
     }
 }
 
+/// Guess where a rider is going (#136), as on the phone's live run page:
+/// only this watch sees it, for this run.
+struct GuessButton: View {
+    let row: OutRow
+    @State private var picking = false
+
+    var body: some View {
+        Button { picking = true } label: {
+            Label(row.picked ? "Change guess" : "Guess destination",
+                  systemImage: "mappin.and.ellipse")
+                .font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .tint(row.picked ? .yellow : .gray)
+        .buttonStyle(.borderedProminent)
+        .sheet(isPresented: $picking) { GuessSheet(id: row.id) }
+    }
+}
+
+/// Where's Walter going? Beaches the way they're heading first, with how
+/// far; the rider's own at the top puts it back.
+private struct GuessSheet: View {
+    @ObservedObject private var out = WhosOut.shared
+    @Environment(\.dismiss) private var dismiss
+    let id: String
+
+    var body: some View {
+        NavigationStack { content }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let r = out.rider(id) {
+            let shown = r.shown(out.picks, now: Date().timeIntervalSince1970)
+            let own = r.destination
+            let choices = DestinationOverrides.choices(r.recent).filter { $0.beach.name != own?.name }.prefix(15)
+            List {
+                Section {
+                    Button { choose(nil, r) } label: {
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(own?.name ?? "None")
+                                Text(own == nil ? "\(r.rider) hasn't set one" : "\(r.rider)'s pick")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if !shown.picked { Image(systemName: "checkmark") }
+                        }
+                    }
+                    ForEach(choices) { c in
+                        Button { choose(Destination(c.beach), r) } label: {
+                            HStack {
+                                Text(c.beach.name).lineLimit(2)
+                                Spacer()
+                                if shown.picked, shown.destination?.name == c.beach.name {
+                                    Image(systemName: "checkmark").foregroundStyle(.yellow)
+                                }
+                                Text(Self.away(c)).font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Only you see this").textCase(nil)
+                } footer: {
+                    Text("Ahead of them first. Lasts for this run.")
+                }
+            }
+            .navigationTitle("Going to")
+        } else {
+            Text("They aren't out any more.").font(.footnote)
+        }
+    }
+
+    private func choose(_ d: Destination?, _ r: OutRider) {
+        out.pick(d, for: r.rider, session: r.session)
+        dismiss()
+    }
+
+    /// "2.1 km", or "1.3 km back" for one behind them.
+    static func away(_ c: DestinationOverrides.Choice) -> String {
+        let (n, unit) = Geo.distance(c.meters)
+        return "\(n) \(unit)" + (c.ahead ? "" : " back")
+    }
+}
+
 struct OutRowView: View {
     let row: OutRow
     let heading: Double?
@@ -201,6 +284,7 @@ struct OutRowView: View {
                 Text(OutText.line(row)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
                 if let to = row.heading {
                     Text(to).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(row.picked ? .yellow : .primary)  // this watch's guess (#136)
                 }
             }
             Spacer(minLength: 2)
@@ -256,10 +340,16 @@ struct RiderView: View {
                             .font(.footnote).multilineTextAlignment(.center)
                         if let to = r.heading {
                             Text(to).font(.footnote.bold()).multilineTextAlignment(.center)
+                                .foregroundStyle(r.picked ? .yellow : .primary)
+                        }
+                        if r.picked {
+                            Text("Your guess · \(rider) set \(r.ridersDestination?.name ?? "none")")
+                                .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                         Text(OutText.facts(r)).font(.caption2).foregroundStyle(.secondary)
                         if r.replayOf == nil && !r.ended {
-                            ArrivalButton(rider: rider, hasDestination: r.heading != nil).padding(.top, 4)  // #76
+                            GuessButton(row: r).padding(.top, 4)  // #136
+                            ArrivalButton(rider: rider, hasDestination: r.heading != nil)  // #76
                         }
                     }
                 }

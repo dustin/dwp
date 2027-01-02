@@ -91,9 +91,16 @@ public enum DestinationOverrides {
     /// distance.
     public static func choices(_ t: LiveTrails.Trail, beaches: [Beach] = Beach.all,
                                within: Double = 30_000) -> [Choice] {
-        guard let b = t.points.last else { return [] }
+        choices(t.points, beaches: beaches, within: within)
+    }
+
+    /// The same from a rider's points (oldest first): the watch has only
+    /// their last minute or so (OutRider.recent).
+    public static func choices(_ points: [OutRider.Pt], beaches: [Beach] = Beach.all,
+                               within: Double = 30_000) -> [Choice] {
+        guard let b = points.last else { return [] }
         var course: Double?
-        if let a = t.points.last(where: { b.t - $0.t >= 30 }) ?? t.points.first,
+        if let a = points.last(where: { b.t - $0.t >= 30 }) ?? points.first,
            Geo.meters(a.lat, a.lon, b.lat, b.lon) > 30 {
             course = Geo.bearing(a.lat, a.lon, b.lat, b.lon)
         }

@@ -118,6 +118,14 @@ data class OutRider(
 
     val latest: Pt? get() = recent.lastOrNull()
 
+    /** What's shown as where they're going (#136, and what it is): this device's own guess for this session, with an ETA from their recent points, else their own destination and the feed's ETA. */
+    data class Shown(val destination: Destination?, val eta: LiveFeed.Eta?, val picked: Boolean)
+
+    fun shown(picks: Map<String, DestinationOverride>, now: Double): Shown {
+        val o = DestinationOverrides.of(picks, rider, session, now) ?: return Shown(destination, eta, false)
+        return Shown(o.to, if (finished) null else DestinationOverrides.eta(recent, o.to), true)
+    }
+
     /** Course over ground (degrees) from the last ~10 s, if they've moved. */
     val course: Double?
         get() {
@@ -193,9 +201,14 @@ data class OutBoard(
      * Rows for the list: everyone but `me` (rider name), live ones nearest
      * first, then the ones that ended, then replays (nobody's out there).
      */
-    fun rows(here: Pair<Double, Double>?, now: Double, me: String?, beaches: List<Beach>): List<OutRow> =
+    fun rows(
+        here: Pair<Double, Double>?, now: Double, me: String?, beaches: List<Beach>,
+        /** This device's own destination guesses (#136): a rider with one shows it and its ETA. */
+        picks: Map<String, DestinationOverride> = emptyMap(),
+    ): List<OutRow> =
         riders.filter { it.rider != me }.mapNotNull { r ->
             val p = r.latest ?: return@mapNotNull null
+            val shown = r.shown(picks, now)
             val moving = !r.finished && (r.speed ?: 0.0) >= 1
             val place = if (r.finished) Beach.finished(p.lat, p.lon, r.state == "quiet", beaches) to null
             else Beach.describe(p.lat, p.lon, if (moving) r.course else null, moving, beaches)
@@ -209,7 +222,9 @@ data class OutBoard(
                 minutesOut = r.started?.let { ((p.t - it) / 60).toInt() },
                 replayOf = r.replayOf,
                 foil = r.foil,
-                heading = if (r.finished) null else LiveFeed.Eta.text(r.destination, r.eta),
+                heading = if (r.finished) null else LiveFeed.Eta.text(shown.destination, shown.eta),
+                picked = shown.picked,
+                ridersDestination = r.destination,
             )
         }.sortedWith(compareBy<OutRow> { it.replayOf != null }.thenBy { it.ended }.thenBy { it.meters ?: Double.POSITIVE_INFINITY }.thenBy { it.rider })
 }
@@ -235,6 +250,10 @@ data class OutRow(
     val foil: String? = null,
     /** "→ Kanahā · 3.2 km · 25 min" with a destination (#62). */
     val heading: String? = null,
+    /** [heading] is this device's own guess (#136), not the rider's. */
+    val picked: Boolean = false,
+    /** The destination the rider set themselves (shown beside a guess). */
+    val ridersDestination: Destination? = null,
 ) {
     /** Unique per row (list keys must be). */
     val id: String get() = "$rider/$session"

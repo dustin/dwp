@@ -39,6 +39,8 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.Text
 import kotlinx.coroutines.delay
+import pro.downwind.wear.feed.Destination
+import pro.downwind.wear.feed.DestinationOverrides
 import pro.downwind.wear.feed.EscortRow
 import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.OutRow
@@ -70,6 +72,7 @@ fun WhosOutPage(me: String?, visible: Boolean) {
     }
     var open by remember { mutableStateOf<String?>(null) }
     var asking by remember { mutableStateOf(false) }
+    var guessing by remember { mutableStateOf(false) }
     // Reading `out` here redraws on every poll, fix and heading change.
     val rows = out.let { OutNow.rows(now, me) }
     val shown = open?.let { id -> rows.firstOrNull { it.id == id } }
@@ -77,8 +80,12 @@ fun WhosOutPage(me: String?, visible: Boolean) {
         AskScreen(open!!.substringBefore('/'), hasDestination = shown?.heading != null) { asking = false }
         return
     }
+    if (open != null && guessing) {
+        GuessScreen(open!!, now) { guessing = false }
+        return
+    }
     if (open != null) {
-        RiderView(open!!.substringBefore('/'), shown, out.heading, ask = { asking = true }) { open = null }
+        RiderView(open!!.substringBefore('/'), shown, out.heading, ask = { asking = true }, guess = { guessing = true }) { open = null }
         return
     }
     ScalingLazyColumn(
@@ -157,7 +164,10 @@ internal fun OutRowView(r: OutRow, heading: Double?, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(r.rider, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(r.line, fontSize = 10.sp, color = Secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            r.heading?.let { Text(it, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            r.heading?.let {
+                Text(it, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (r.picked) Guess else Color.White) // this watch's guess (#136)
+            }
         }
         r.meters?.let { m ->
             val d = Geo.distance(m)
@@ -171,7 +181,7 @@ internal fun OutRowView(r: OutRow, heading: Double?, onClick: () -> Unit) {
 
 /** One rider, big: which way and how far, where, how fast. Tap to go back. */
 @Composable
-private fun RiderView(rider: String, r: OutRow?, heading: Double?, ask: () -> Unit, back: () -> Unit) {
+private fun RiderView(rider: String, r: OutRow?, heading: Double?, ask: () -> Unit, guess: () -> Unit, back: () -> Unit) {
     Column(
         Modifier.fillMaxSize().clickable(onClick = back).padding(horizontal = 20.dp, vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -199,9 +209,90 @@ private fun RiderView(rider: String, r: OutRow?, heading: Double?, ask: () -> Un
             r.placeLine,
             fontSize = 11.sp, textAlign = TextAlign.Center,
         )
-        r.heading?.let { Text(it, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
+        r.heading?.let {
+            Text(it, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, color = if (r.picked) Guess else Color.White)
+        }
+        if (r.picked) {
+            Text("Your guess · $name set ${r.ridersDestination?.name ?: "none"}", fontSize = 10.sp, color = Secondary, textAlign = TextAlign.Center)
+        }
         if (r.facts.isNotEmpty()) Text(r.facts, fontSize = 10.sp, color = Secondary, textAlign = TextAlign.Center)
-        if (r.replayOf == null && !r.ended) AskButton(rider, ask) // #76
+        if (r.replayOf == null && !r.ended) {
+            GuessButton(r.picked, guess) // #136
+            AskButton(rider, ask) // #76
+        }
+    }
+}
+
+/** A destination this watch guessed (#136), yellow as on the phone. */
+private val Guess = Color(0xFFFFD60A)
+
+/** Guess where a rider is going (#136), as on the phone's live run page: only this watch sees it, for this run. */
+@Composable
+private fun GuessButton(picked: Boolean, open: () -> Unit) {
+    Text(
+        if (picked) "📍 Change guess" else "📍 Guess destination",
+        fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        color = if (picked) Color.Black else Color.White,
+        modifier = Modifier.padding(top = 4.dp).background(if (picked) Guess else Color(0xFF2C2C2E), RoundedCornerShape(16.dp))
+            .clickable(onClick = open).padding(horizontal = 10.dp, vertical = 6.dp),
+    )
+}
+
+/** Where's Walter going? Beaches the way they're heading first, with how far; the rider's own at the top puts it back. */
+@Composable
+private fun GuessScreen(id: String, now: Double, done: () -> Unit) {
+    val out by OutNow.ui.collectAsState()
+    val r = out.let { OutNow.rider(id) }
+    if (r == null) {
+        Column(Modifier.fillMaxSize().clickable(onClick = done), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("They aren't out any more.", fontSize = 13.sp, textAlign = TextAlign.Center)
+        }
+        return
+    }
+    val shown = r.shown(out.picks, now)
+    val own = r.destination
+    val choices = DestinationOverrides.choices(r.recent, OutNow.beaches).filter { it.beach.name != own?.name }.take(15)
+    fun choose(d: Destination?) {
+        OutNow.pick(d, r.rider, r.session)
+        done()
+    }
+    ScalingLazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        state = rememberScalingLazyListState(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 28.dp, bottom = 40.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        item {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("GOING TO", color = Secondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                Text("Only you see this", color = Secondary, fontSize = 10.sp)
+            }
+        }
+        item {
+            GuessRow(own?.name ?: "None", if (own == null) "${r.rider} hasn't set one" else "${r.rider}'s pick", !shown.picked, Color.White) { choose(null) }
+        }
+        items(choices, key = { it.beach.name }) { c ->
+            val (n, unit) = Geo.distance(c.meters)
+            val mine = shown.picked && shown.destination?.name == c.beach.name
+            GuessRow(c.beach.name, "$n $unit" + if (c.ahead) "" else " back", mine, Guess) { choose(Destination(c.beach)) }
+        }
+        item { Text("Ahead of them first. Lasts for this run.", fontSize = 10.sp, color = Secondary, textAlign = TextAlign.Center) }
+    }
+}
+
+@Composable
+private fun GuessRow(name: String, sub: String, checked: Boolean, check: Color, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(sub, fontSize = 10.sp, color = Secondary, maxLines = 1)
+        }
+        if (checked) Text("✓", fontSize = 14.sp, color = check)
     }
 }
 

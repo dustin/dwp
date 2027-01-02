@@ -19,6 +19,9 @@ final class WhosOut: NSObject, ObservableObject {
     @Published private(set) var heading: Double?
     @Published private(set) var failing = false
     @Published private(set) var polledAt: Date?
+    /// This device's own guesses of where riders are going (#136), read
+    /// off the main thread at start.
+    @Published private(set) var picks: [String: DestinationOverride] = [:]
     #if os(iOS)
     /// Whole trails for the phone's live map (Phone/LiveMap.swift). Not on
     /// the watch: it only needs the last minute.
@@ -54,17 +57,33 @@ final class WhosOut: NSObject, ObservableObject {
         counted(feed)
     }
 
-    /// This phone's own pick of where a rider is going on this run (nil:
-    /// back to theirs), seen only here (#136). Shown at once.
-    func pick(_ d: Destination?, for rider: String) {
-        guard let session = trails.riders[rider]?.session else { return }
-        trails.applyPicks(DestinationOverrides.set(d, rider: rider, session: session))
-    }
 
     private var trailsFile: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("live-trails.json")
     }
     #endif
+
+    /// This device's own pick of where a rider is going on this run (nil:
+    /// back to theirs), seen only here (#136). Shown at once. `session`
+    /// says which run when the rider shows twice (a replay beside it).
+    func pick(_ d: Destination?, for rider: String, session: String? = nil) {
+        #if os(iOS)
+        let known = trails.riders[rider]?.session
+        #else
+        let known: String? = nil
+        #endif
+        guard let session = session ?? known ?? board.riders.first(where: { $0.rider == rider && !$0.isReplay })?.session
+        else { return }
+        picks = DestinationOverrides.set(d, rider: rider, session: session)
+        #if os(iOS)
+        trails.applyPicks(picks)
+        #endif
+    }
+
+    /// A rider's run by row id (rider/session).
+    func rider(_ id: String) -> OutRider? {
+        board.riders.first { $0.id == id }
+    }
 
     private let location = CLLocationManager()
     private var loop: Task<Void, Never>?
@@ -87,14 +106,17 @@ final class WhosOut: NSObject, ObservableObject {
         #endif
         Task.detached(priority: .userInitiated) { [weak self] in
             let b = try? JSONDecoder().decode(OutBoard.self, from: Data(contentsOf: file))
+            let picks = DestinationOverrides.load()
             #if os(iOS)
             let t = try? JSONDecoder().decode(LiveTrails.self, from: Data(contentsOf: trailsFile))
             #endif
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 if let b, self.board.asOf == nil { self.board = b }
+                if self.picks.isEmpty { self.picks = picks }
                 #if os(iOS)
                 if let t, self.trails.asOf == nil, Date().timeIntervalSince1970 - (t.asOf ?? 0) < 1800 { self.trails = t }
+                self.trails.applyPicks(self.picks)
                 #endif
             }
         }
@@ -154,7 +176,7 @@ final class WhosOut: NSObject, ObservableObject {
         board.take(feed)
         #if os(iOS)
         trails.take(feed, full: full)
-        trails.applyPicks(DestinationOverrides.load())
+        trails.applyPicks(picks)
         counted(feed)
         #endif
         let board = board, file = file  // written off the main thread
@@ -168,7 +190,7 @@ final class WhosOut: NSObject, ObservableObject {
     }
 
     func rows(now: Date) -> [OutRow] {
-        board.rows(from: position, now: now.timeIntervalSince1970, me: Self.me)
+        board.rows(from: position, now: now.timeIntervalSince1970, me: Self.me, picks: picks)
     }
 
     /// Escorts out (#68), nearest first.

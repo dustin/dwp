@@ -33,6 +33,7 @@ import pro.downwind.wear.feed.Whereabouts
 import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.DestinationOverride
 import pro.downwind.wear.feed.DestinationOverrides
+import pro.downwind.wear.feed.OutRider
 import pro.downwind.wear.feed.LiveFeed
 import pro.downwind.wear.feed.LiveTrails
 import pro.downwind.wear.feed.EscortRow
@@ -65,6 +66,8 @@ object OutNow {
         val polledAt: Long? = null,
         /** Whole trails, for the phone's live map. */
         val trails: LiveTrails = LiveTrails(),
+        /** This device's own destination guesses (#136), by rider; read with the first poll. */
+        val picks: Map<String, DestinationOverride> = emptyMap(),
     )
 
     /** Every 2 min (12 polls) the whole trails again, to fill in batches that arrived late. */
@@ -123,13 +126,21 @@ object OutNow {
             )
         }.getOrDefault(emptyMap())
 
-    /** This phone's own pick of where a rider is going on this run (null: back to theirs), seen only here (#136). Shown at once. */
-    fun pick(d: Destination?, rider: String) {
-        val session = state.value.trails.riders[rider]?.session ?: return
-        val all = DestinationOverrides.set(picks(), d, rider, session, nowS())
+    /**
+     * This device's own pick of where a rider is going on this run (null: back to theirs), seen only here (#136).
+     * Shown at once. [session] says which run when the rider shows twice (a replay beside it).
+     */
+    fun pick(d: Destination?, rider: String, session: String? = null) {
+        val st = state.value
+        val s = session ?: st.trails.riders[rider]?.session
+            ?: st.board.riders.firstOrNull { it.rider == rider && it.replayOf == null }?.session ?: return
+        val all = DestinationOverrides.set(picks(), d, rider, s, nowS())
         pickStore.edit().putString("all", recJson.encodeToString(MapSerializer(String.serializer(), DestinationOverride.serializer()), all)).apply()
-        state.update { it.copy(trails = it.trails.applyPicks(all, nowS())) }
+        state.update { it.copy(trails = it.trails.applyPicks(all, nowS()), picks = all) }
     }
+
+    /** A rider's run by row id (rider/session). */
+    fun rider(id: String): OutRider? = state.value.board.riders.firstOrNull { "${it.rider}/${it.session}" == id }
 
     /** The page came on screen. */
     @SuppressLint("MissingPermission")
@@ -182,8 +193,9 @@ object OutNow {
             return
         }
         val board = state.value.board.take(feed)
-        val trails = if (trailsOn) state.value.trails.take(feed, full).applyPicks(picks(), nowS()) else state.value.trails
-        state.update { it.copy(board = board, trails = trails, failing = false, polledAt = System.currentTimeMillis()) }
+        val picks = picks()
+        val trails = if (trailsOn) state.value.trails.take(feed, full).applyPicks(picks, nowS()) else state.value.trails
+        state.update { it.copy(board = board, trails = trails, picks = picks, failing = false, polledAt = System.currentTimeMillis()) }
         runCatching { file.writeText(recJson.encodeToString(OutBoard.serializer(), board)) }
     }
 
@@ -236,7 +248,7 @@ object OutNow {
         return state.value.here
     }
 
-    fun rows(now: Double, me: String?): List<OutRow> = state.value.board.rows(position(), now, me, beaches)
+    fun rows(now: Double, me: String?): List<OutRow> = state.value.let { it.board.rows(position(), now, me, beaches, it.picks) }
 
     /** Escorts out (#68), nearest first. */
     fun escortRows(now: Double): List<EscortRow> = state.value.board.escortRows(position(), now)

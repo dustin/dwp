@@ -113,6 +113,17 @@ public struct OutRider: Codable, Sendable, Identifiable, Equatable {
 
     public var latest: Pt? { recent.last }
 
+    /// What this device shows as where they're going: its own guess for
+    /// this session (#136), with an ETA from their recent points, else
+    /// their own destination and the feed's ETA.
+    public func shown(_ picks: [String: DestinationOverride], now: Double)
+        -> (destination: Destination?, eta: LiveFeed.Eta?, picked: Bool) {
+        guard let o = DestinationOverrides.of(picks, rider: rider, session: session, now: now) else {
+            return (destination, eta, false)
+        }
+        return (o.to, finished ? nil : DestinationOverrides.eta(recent, to: o.to), true)
+    }
+
     /// Course over ground (degrees) from the last ~10 s, if they've moved.
     public var course: Double? {
         guard let b = recent.last,
@@ -202,11 +213,16 @@ public struct OutRow: Sendable, Identifiable, Equatable {
     public var foil: String?
     /// "→ Kanahā · 3.2 km · 25 min" with a destination (#62).
     public var heading: String?
+    /// `heading` is this device's own guess (#136), not the rider's.
+    public var picked: Bool = false
+    /// The destination the rider set themselves (shown beside a guess).
+    public var ridersDestination: Destination?
 
     public init(rider: String, session: String = "", meters: Double? = nil, bearing: Double? = nil,
                 place: String = "", toward: String? = nil, speed: Double? = nil, hr: Int? = nil, age: Double = 0,
                 ended: Bool = false, minutesOut: Int? = nil, replayOf: Double? = nil, message: LiveMessage? = nil,
-                foil: String? = nil, heading: String? = nil) {
+                foil: String? = nil, heading: String? = nil, picked: Bool = false,
+                ridersDestination: Destination? = nil) {
         self.rider = rider
         self.session = session
         self.meters = meters
@@ -222,6 +238,8 @@ public struct OutRow: Sendable, Identifiable, Equatable {
         self.message = message
         self.foil = foil
         self.heading = heading
+        self.picked = picked
+        self.ridersDestination = ridersDestination
     }
 
     public var needsHelp: Bool { message?.urgent == true }
@@ -233,11 +251,14 @@ public struct OutRow: Sendable, Identifiable, Equatable {
 extension OutBoard {
     /// Rows for the list: everyone but `me` (rider name), anyone asking for
     /// help first, live ones nearest first, then the ones that ended, then
-    /// replays (nobody's out there).
+    /// replays (nobody's out there). A rider this device has guessed a
+    /// destination for (`picks`, #136) shows the guess and its ETA.
     public func rows(from here: (lat: Double, lon: Double)?, now: Double, me: String?,
-                     beaches: [Beach] = Beach.all) -> [OutRow] {
+                     beaches: [Beach] = Beach.all,
+                     picks: [String: DestinationOverride] = [:]) -> [OutRow] {
         riders.filter { $0.rider != me }.compactMap { r -> OutRow? in
             guard let p = r.latest else { return nil }
+            let shown = r.shown(picks, now: now)
             let moving = !r.finished && (r.speed ?? 0) >= 1
             let place = r.finished
                 ? (here: Beach.finished(lat: p.lat, lon: p.lon, quiet: r.state == "quiet", beaches: beaches), toward: nil)
@@ -250,7 +271,8 @@ extension OutBoard {
                           age: max(0, now - p.t), ended: r.finished,
                           minutesOut: r.started.map { Int((p.t - $0) / 60) }, replayOf: r.replayOf,
                           message: r.message, foil: r.foil,
-                          heading: r.finished ? nil : LiveFeed.Eta.text(r.destination, r.eta))
+                          heading: r.finished ? nil : LiveFeed.Eta.text(shown.destination, shown.eta),
+                          picked: shown.picked, ridersDestination: r.destination)
         }
         .sorted { a, b in
             if a.needsHelp != b.needsHelp { return a.needsHelp }

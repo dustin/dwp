@@ -214,6 +214,11 @@ class SharedCasesTest {
             assertEquals(name, dest(expect["destination"]), got.destination)
             assertEquals(name, expect["overridden"]!!.jsonPrimitive.boolean, got.picked)
             assertEquals(name, eta(expect["eta"]), got.eta)
+            // The watch's Who's out rows show the same (#136, from its recent points).
+            val board = OutBoard(riders = listOf(OutRider(rider, t.session, recent = t.points, state = t.state, destination = t.ridersDestination, eta = t.ridersEta)))
+            val row = board.rows(null, now, null, emptyList(), overrides).first()
+            assertEquals(name, got.picked, row.picked)
+            assertEquals(name, if (row.ended) null else LiveFeed.Eta.text(got.destination, got.eta), row.heading)
         }
     }
 
