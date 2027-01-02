@@ -38,8 +38,10 @@ const start = day ? hst.midnight(day) : hst.timeDay(new Date());
 const end = hst.timeDay.offset(start, 1);
 const now = new Date();
 const stations = [...new Set(SPOTS.map(s => s.station))];
+// A station NOAA doesn't answer for (and that this browser has no kept
+// copy of) is null: its cards say so and the rest still draw.
 const extremes = Object.fromEntries(await Promise.all(
-  stations.map(async s => [s, await fetchExtremes(s, start, end)])
+  stations.map(async s => [s, await fetchExtremes(s, start, end).catch(() => null)])
 ));
 ```
 
@@ -51,6 +53,10 @@ const saveLevel = (spot, v) => { try { v == null ? localStorage.removeItem(`tide
 
 const card = spot => {
   const ex = extremes[spot.station];
+  if (!ex) return html`<div class="card">
+    <div class="tide-head"><h2>${spot.name}</h2></div>
+    <p class="muted">NOAA's tide predictions aren't answering right now. Reload to try again.</p>
+  </div>`;
   let level = savedLevel(spot) ?? spot.enough;
   const head = html`<span class="tide-now"></span>`;
   const foot = html`<div class="muted"></div>`;
