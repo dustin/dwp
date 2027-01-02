@@ -51,6 +51,7 @@ import           API.Live                  (Destination (..), LiveBatch (..),
                                             parseLive, replayer, ridersOf,
                                             sharerName)
 import qualified API.Live                  as Live
+import qualified API.Motion                as Motion
 import           API.Push                  (parseAskChanges, parseRegistration,
                                             pushTarget, registrationReply)
 import qualified API.Push                  as Push
@@ -147,6 +148,8 @@ routes token =
   , (POST, "/app/run-checks", runChecksPost)
   , (POST, "/app/admin", adminPost)
   , (POST, "/app/admin/change", adminChangePost)
+  , (POST, "/app/motion/offer", motionOfferPost)
+  , (POST, "/app/motion/part", motionPartPost)
   -- /backend: the token, on the tailnet listener
   , (GET, "/backend/sync", bearer token >> syncGet)
   , (GET, "/backend/table/:name", bearer token >> tableGet)
@@ -165,6 +168,11 @@ routes token =
   , (POST, "/backend/push", bearer token >> pushSwitchPost)
   , (GET, "/backend/admins", bearer token >> adminsGet)
   , (POST, "/backend/admins", bearer token >> adminsPost)
+  , (GET, "/backend/motion", bearer token >> motionReadyGet)
+  , (GET, "/backend/motion/:id/file", bearer token >> motionFileGet)
+  , (POST, "/backend/motion/:id/done", bearer token >> motionDonePost)
+  , (GET, "/backend/motion-switch", bearer token >> (lift motionSwitch >>= json))
+  , (POST, "/backend/motion-switch", bearer token >> motionSwitchPost)
   ]
 
 -- | For the tailnet listener: /backend and nothing else.
@@ -542,6 +550,7 @@ adminView days = do
   bans <- bansNow (timestamp t)
   as <- admins
   roster <- crewRosters
+  motion <- motionSwitch
   pure (object
     [ "push" .= object ["off" .= off, "since" .= since]
     , "requests" .= claims
@@ -549,6 +558,7 @@ adminView days = do
     , "bans" .= bansJson bans
     , "admins" .= as
     , "crews" .= roster
+    , "motion" .= motion
     , "days" .= days ])
 
 -- | Do one admin change: the fields the bot hears with it, or the refusal.
@@ -573,6 +583,9 @@ applyAdmin by@(Rider byName) op t = case op of
   SetAdmin r on
     | not on && r == by -> pure (Left (Refusal "you can't remove yourself as an admin"))
     | otherwise -> fmap (const []) <$> changeAdmin r on byName ts
+  MotionOp rider on -> do
+    _ <- setMotionSwitch rider on ts
+    pure (Right [])
   CrewOp ch -> do
     done <- changeCrew ch
     -- whose messages reach whom changed with it
@@ -589,6 +602,63 @@ applyAdmin by@(Rider byName) op t = case op of
     deviceCommand action h = BotCommand
       { kind = "devices", re = Nothing
       , body = KM.fromList [("device", String h), ("action", String (opName (OnDevice action (Device h))))] }
+
+-- * Watch motion captures ("API.Motion", dwp #265)
+
+-- | @{key, upload, bytes}@: whether to send the capture, before any of it
+-- is sent, and which parts are already here.
+motionOfferPost :: Api es => Action es ()
+motionOfferPost = do
+  (who, o) <- signed 4096 withKey
+  offer <- checked (Motion.parseOffer o)
+  t <- lift now
+  r <- orRefuse (offerMotion who offer (timestamp t))
+  withState who ["motion" .= r]
+
+-- | @{key, upload, part, data}@: one part, its bytes as base64.
+motionPartPost :: Api es => Action es ()
+motionPartPost = do
+  (who, o) <- signed Motion.maxPartBody withKey
+  p <- checked (Motion.parsePart o)
+  t <- lift now
+  r <- orRefuse (storeMotionPart who p (timestamp t))
+  withState who ["motion" .= r]
+
+-- | The complete captures, for db/motion-sync.
+motionReadyGet :: Api es => Action es ()
+motionReadyGet = do
+  cs <- lift motionReady
+  json (object ["captures" .= cs])
+
+-- | A complete capture's gzipped CSV, its parts joined.
+motionFileGet :: Api es => Action es ()
+motionFileGet = do
+  uid <- pathParam "id"
+  lift (motionFile uid) >>= \case
+    Nothing -> refuse status404 "no such capture"
+    Just bytes -> do
+      status status200
+      setHeader "Content-Type" "application/gzip"
+      raw (LBS.fromStrict bytes)
+
+-- | The dwp database has the capture: drop it here.
+motionDonePost :: Api es => Action es ()
+motionDonePost = do
+  uid <- pathParam "id"
+  had <- lift (motionDone uid)
+  json (object ["dropped" .= had])
+
+-- | The bot's !motion: @{on, rider?, by?}@ ("API.Motion.parseSwitch"),
+-- logged like an admin's change; answered with the switch.
+motionSwitchPost :: Api es => Action es ()
+motionSwitchPost = do
+  body <- bounded 4096
+  o <- maybe (refuse status400 "body is {on, rider?}") pure (decodeStrict body >>= asObject)
+  (rider, on) <- checked (Motion.parseSwitch o)
+  t <- timestamp <$> lift now
+  sw <- lift (setMotionSwitch rider on t)
+  lift (logAdmin (fromMaybe "bot" (field "by" o >>= asText)) Nothing "motion" (object ["rider" .= rider, "on" .= on]) Nothing t)
+  json sw
 
 healthPost :: Api es => Action es ()
 healthPost = do

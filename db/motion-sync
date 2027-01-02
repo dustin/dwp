@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Move the watch motion captures dwp-api has staged (dwp #265) into the dwp
+database's motion_captures and motion_samples, then have dwp-api drop them.
+
+    ./motion-sync     # DWP_API (dwp-api's /backend listener on the tailnet,
+                      # e.g. http://aws1:8485) and DWP_API_TOKEN_FILE from the env
+
+GET /backend/motion lists the complete captures. The database reads each
+one's gzipped CSV itself, straight from GET /backend/motion/<upload>/file
+(a temporary HTTP secret carries the token), so a capture's hundreds of
+thousands of rows never pass through here; through quack that read runs
+on the database's host, which reaches dwp-api on the tailnet like this
+does. A capture's samples replace any it had, in one transaction, so
+running it again (or after a POST .../done that didn't arrive) is harmless.
+Only then is dwp-api told it's done, and it drops the capture.
+
+It never creates or changes tables (db/migrate-motion.sql, schema.sql), and
+does nothing, with a line saying so, when the database has none yet. Run it
+with the conditions job (update-buoys).
+"""
+
+import json
+import os
+import sys
+import urllib.request
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dwp_publish import duckdb  # noqa: E402
+
+API = os.environ.get("DWP_API", "").rstrip("/")
+
+COLUMNS = ("t_ms", "ax", "ay", "az", "gx", "gy", "gz", "rx", "ry", "rz")
+
+
+def call(path, token, method="GET"):
+    req = urllib.request.Request(f"{API}{path}", method=method, data=b"" if method == "POST" else None,
+                                 headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)
+
+
+def lit(s):
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+def load_sql(cap, token):
+    """One capture into the database: its samples replaced, its row with
+    the counts, in one transaction."""
+    u = lit(cap["upload"])
+    url = lit(f"{API}/backend/motion/{cap['upload']}/file")
+    cols = "{" + ", ".join(f"'{c}': '{'BIGINT' if c == 't_ms' else 'FLOAT'}'" for c in COLUMNS) + "}"
+    return f"""
+        create or replace temp secret motion_api (type http,
+            extra_http_headers map {{'Authorization': {lit('Bearer ' + token)}}},
+            scope {lit(API + '/backend/motion/')});
+        begin transaction;
+        delete from motion_samples where upload = {u};
+        insert into motion_samples
+            select {u} as upload, * from read_csv({url}, compression = 'gzip', header = true, columns = {cols});
+        insert or replace into motion_captures
+            select {u}, {lit(cap['rider'])}, {lit(cap['device'])}, {int(cap['bytes'])}, count(*),
+                   to_timestamp(min(t_ms) / 1000), to_timestamp(max(t_ms) / 1000),
+                   to_timestamp({float(cap['offered'])}), to_timestamp({float(cap['complete'])}), now()
+            from motion_samples where upload = {u};
+        commit;
+        """
+
+
+def main():
+    token_file = os.environ.get("DWP_API_TOKEN_FILE")
+    if not (API and token_file):
+        sys.exit("motion-sync: set DWP_API (dwp-api's /backend listener) and DWP_API_TOKEN_FILE")
+    token = open(token_file).read().strip()
+    have = duckdb("select count(*) as n from duckdb_tables() where database_name = current_database() "
+                  "and table_name in ('motion_captures', 'motion_samples');", json_out=True)[0]["n"]
+    if have < 2:
+        print("motion-sync: the database has no motion tables yet (db/migrate-motion.sql); left for later")
+        return
+    caps = call("/backend/motion", token)["captures"]
+    done = []
+    for cap in caps:
+        duckdb(load_sql(cap, token), what=f"motion {cap['upload']}")
+        call(f"/backend/motion/{cap['upload']}/done", token, method="POST")
+        done.append(cap["upload"])
+    print(f"motion-sync: {len(done)} capture{'' if len(done) == 1 else 's'} moved in"
+          + (f" ({', '.join(done)})" if done else ""))
+
+
+if __name__ == "__main__":
+    main()

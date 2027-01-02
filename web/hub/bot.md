@@ -198,6 +198,8 @@ own plans but nobody else counts it.
 | `!bans` | Who's banned from live sharing, and until when |
 | `!push off` | Stop every phone and watch notification at once, Need help included; each is posted to the admin room instead |
 | `!push on` | Start notifications again (`!push` alone says which it is) |
+| `!motion on\|off` | Let everyone send watch motion captures, or nobody (`!motion` alone says who may) |
+| `!motion on\|off\|default <rider>` | The same for one rider; default puts them back on everyone's setting |
 | `!admin walter` | Give a rider the admin controls in the apps (they need a linked device); admins can then add others there |
 | `!unadmin walter` | Take them away |
 | `!admins` | Who has the admin controls in the apps |

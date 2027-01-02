@@ -24,6 +24,7 @@ import qualified Store.DisplayUnits         as Units
 import qualified Store.Dump                 as Dump
 import qualified Store.Events               as Events
 import qualified Store.Exports              as Exports
+import qualified Store.Motion               as Motion
 import qualified Store.Health               as Health
 import qualified Store.Live                 as Live
 import qualified Store.Push                 as Push
@@ -106,6 +107,13 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   PushSwitch off now -> writing db \c -> Push.pushSwitch c off now
   IsAdmin who -> reading db \c -> Admin.isAdmin c who
   UnitsOf who -> reading db \c -> Units.unitsOf c who
+  MotionSwitch -> reading db Motion.motionSwitch
+  SetMotionSwitch rider on at -> writing db \c -> Motion.setMotionSwitch c rider on at
+  OfferMotion who o at -> transaction db \c -> Motion.offerMotion c who o at
+  StoreMotionPart who p at -> transaction db \c -> Motion.storeMotionPart c who p at
+  MotionReady -> reading db Motion.motionReady
+  MotionFile u -> alongside db \c -> Motion.motionFile c u
+  MotionDone u -> writing db \c -> Motion.motionDone c u
   SetUnits who u at -> writing db \c -> Units.setUnits c who u at
   Admins -> reading db Admin.admins
   ChangeAdmin rider on by at -> transaction db \c -> Admin.setAdmin c rider on by at

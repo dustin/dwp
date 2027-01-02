@@ -32,6 +32,7 @@ library
       API.Health
       API.Limit
       API.Live
+      API.Motion
       API.Push
       API.RunChecks
       API.Requests
@@ -76,6 +77,7 @@ library
       Store.Exports
       Store.Health
       Store.Live
+      Store.Motion
       Store.Push
       Store.Records
       Store.Requests

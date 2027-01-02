@@ -23,6 +23,7 @@ import           API.Check  (Check, asBool, asNumber, asText, field, isTrue,
                              orRefuse, refuse)
 import           API.Crews  (CrewChange (..), CrewId (..), CrewRow (..), crewName)
 import           API.Events (PeopleAction (..), nameProblem)
+import           API.Motion (parseSwitch)
 import           API.Types  (Device (..), Rider (..))
 import           API.Units  (Timestamp)
 import           Data.Aeson (Object, ToJSON (..), object, (.=))
@@ -44,6 +45,7 @@ data AdminOp
   | LinkTo Device Rider Bool -- ^ link a device to a rider, adding the rider when new (the bot does it)
   | SetAdmin Rider Bool -- ^ make a rider an admin, or not
   | CrewOp CrewChange -- ^ make, rename or delete a crew, or add or take away a rider
+  | MotionOp (Maybe Rider) (Maybe Bool) -- ^ motion captures on or off, for everyone or a rider ("API.Motion")
   deriving stock (Eq, Show)
 
 -- | An admin, as the app lists them.
@@ -73,6 +75,7 @@ opName = \case
   SetAdmin _ True -> "admin-add"
   SetAdmin _ False -> "admin-remove"
   CrewOp ch -> crewOpName ch
+  MotionOp _ _ -> "motion"
 
 -- | A crew change's op name.
 crewOpName :: CrewChange -> Text
@@ -93,6 +96,7 @@ opArgs = \case
   LinkTo d r new -> ["target" .= d, "rider" .= r, "new" .= new]
   SetAdmin r _ -> ["rider" .= r]
   CrewOp ch -> crewArgs ch
+  MotionOp r on -> ["rider" .= r, "on" .= on]
 
 -- | A crew change's fields.
 crewArgs :: CrewChange -> [Pair]
@@ -124,9 +128,10 @@ actionName = \case
 -- {who, minutes}@ (at most 30 days), @unban {who}@; @end {who, kind?}@
 -- (escort or run); @link {target, rider, new?}@; @admin-add@,
 -- @admin-remove {rider}@; @crew-new {name}@, @crew-rename {crew, name}@,
--- @crew-delete {crew}@, @crew-add@, @crew-remove {crew, rider}@.
+-- @crew-delete {crew}@, @crew-add@, @crew-remove {crew, rider}@; @motion
+-- {on, rider?}@ ("API.Motion").
 parseAdminOp :: Object -> Check AdminOp
-parseAdminOp o = orRefuse "op is one of push, hide, unhide, quiet, unquiet, refuse, ban, unban, end, link, admin-add, admin-remove, crew-new, crew-rename, crew-delete, crew-add, crew-remove"
+parseAdminOp o = orRefuse "op is one of push, hide, unhide, quiet, unquiet, refuse, ban, unban, end, link, admin-add, admin-remove, crew-new, crew-rename, crew-delete, crew-add, crew-remove, motion"
   (field "op" o >>= asText) >>= \case
     "push" -> PushOff <$> orRefuse "push is {off: true|false}" (field "off" o >>= asBool)
     "hide" -> onDevice Hide
@@ -152,6 +157,7 @@ parseAdminOp o = orRefuse "op is one of push, hide, unhide, quiet, unquiet, refu
     "crew-delete" -> CrewOp . DeleteCrew <$> crewId
     "crew-add" -> CrewOp <$> (AddRider <$> crewId <*> rider)
     "crew-remove" -> CrewOp <$> (RemoveRider <$> crewId <*> rider)
+    "motion" -> uncurry MotionOp <$> parseSwitch o
     other -> refuse ("no such op " <> other)
   where
     onDevice a = OnDevice a <$> target

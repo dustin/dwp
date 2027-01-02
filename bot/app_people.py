@@ -29,6 +29,10 @@ device to a rider, hiding one from the public counts.
                                  off stops them all at once (each one is
                                  posted here instead, never sent later);
                                  on starts them again
+    !motion [on|off] [rider]     who may send watch motion captures (dwp
+                                 #265): everyone, or a rider ("default"
+                                 puts a rider back on everyone's setting);
+                                 alone, says who may
     !admin <rider>               they get the admin controls in the apps
                                  (they need a linked device); from then on
                                  they can add other admins there too
@@ -74,7 +78,7 @@ USAGE = {"link": "!link <device> <rider>", "unlink": "!unlink <device>", "refuse
 
 # Live sessions (live/API.md /backend/live/*): straight to dwp-api over
 # HTTP with the token, so they don't need MQTT.
-LIVE_COMMANDS = {"!end", "!ban", "!unban", "!bans", "!push", "!admin", "!unadmin", "!admins"}
+LIVE_COMMANDS = {"!end", "!ban", "!unban", "!bans", "!push", "!motion", "!admin", "!unadmin", "!admins"}
 HST = ZoneInfo("Pacific/Honolulu")
 DURATION = re.compile(r"^(\d+(?:\.\d+)?)\s*(m|min|h|hr|d)?$")
 
@@ -117,6 +121,8 @@ def live_text(cmd, words, call=None, sender=None):
             return (f"🔇 Notifications are off{since}: nobody's phone or watch is told anything, Need help "
                     "included. Each one is posted here instead. !push on starts them again.")
         return "🔔 Notifications are on."
+    if cmd == "!motion":
+        return motion_command(words, call, sender)
     if cmd == "!bans":
         bans = call("/backend/live/bans")["bans"]
         if not bans:
@@ -170,6 +176,27 @@ DEVICE_VERBS = {"hide": "hid {t} from the counts", "unhide": "counted {t} again"
                 "refuse": "refused {t}'s claim"}
 
 
+def motion_text(sw):
+    """Who may send watch motion captures, from dwp-api's switch."""
+    everyone = "on for everyone" if sw.get("everyone") else "off for everyone"
+    others = sorted((sw.get("riders") or {}).items())
+    but = [f"{r} {'on' if on else 'off'}" for r, on in others]
+    return f"📈 Motion captures are {everyone}" + (f", except: {', '.join(but)}" if but else "") + "."
+
+
+def motion_command(words, call, sender=None):
+    """!motion, !motion on|off, !motion on|off|default <rider>."""
+    if not words:
+        return motion_text(call("/backend/motion-switch"))
+    choice = words[0].lower()
+    if len(words) > 2 or choice not in ("on", "off", "default") or (choice == "default" and len(words) < 2):
+        return "Use !motion, !motion on|off (everyone) or !motion on|off|default <rider>."
+    body = {"on": None if choice == "default" else choice == "on", "by": sender or "bot"}
+    if len(words) == 2:
+        body["rider"] = words[1].lower()
+    return motion_text(call("/backend/motion-switch", body))
+
+
 def admin_text(msg, now=None):
     """What an admin did from the app (dwp-api's admin message), for the
     admin room. A link is said by Requests.app_link instead."""
@@ -203,6 +230,10 @@ def admin_text(msg, now=None):
         what = f"added {msg.get('rider')} to the crew {msg.get('crew_name', '?')}"
     elif op == "crew-remove":
         what = f"removed {msg.get('rider')} from the crew {msg.get('crew_name', '?')}"
+    elif op == "motion":
+        state = "back to everyone's setting" if msg.get("on") is None else ("on" if msg.get("on") else "off")
+        what = (f"turned motion captures {state} for {msg['rider']}" if msg.get("rider")
+                else f"turned motion captures {'on' if msg.get('on') else 'off'} for everyone")
     else:
         what = f"did {op}"
     return f"🛠 {by} (app): {what}."

@@ -23,6 +23,9 @@ EXCEPTIONS = {
     "live_bans": "moderation state that lasts hours at most (!ban): who can't share live until when; no rider data",
     "push_switch": "an admin's switch (!push off): whether notifications go out right now; no rider data",
     "admins": "a copy: admin_log (synced) has every change to it, and the database's app_admins view works it out",
+    "motion_switch": "an admin's switch (!motion): who may send watch motion captures; every change is in admin_log (synced)",
+    "motion_captures": "staging: a watch motion capture waits here only until db/motion-sync moves it into motion_captures and motion_samples",
+    "motion_parts": "staging: the parts of a capture in motion_captures, dropped with it",
 }
 
 

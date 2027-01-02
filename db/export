@@ -198,6 +198,15 @@ TABLES = [
         where (u.kind = 'rider' and u.owner = {r})
            or (u.kind = 'device' and u.owner in (select device from dwp.main.rider_devices where rider = {r}))
         order by u.kind, u.owner"""),
+    # Watch motion captures (dwp #265): each one's run by its upload id.
+    ("motion_captures", """
+        select c.*, l.report->>'$.run' as run from dwp.main.motion_captures c
+        left join dwp.main.app_upload_log l on l.id = c.upload
+        where c.rider = {r} order by c.first_ts"""),
+    ("motion_samples", """
+        select s.* from dwp.main.motion_samples s
+        where s.upload in (select upload from dwp.main.motion_captures where rider = {r})
+        order by s.upload, s.t_ms"""),
 ]
 
 # The source table of each TABLES entry that a database may not have yet
@@ -208,7 +217,8 @@ OPTIONAL = {"recorder": "run_recorder", "pins": "pin_edits", "pin_edits": "pin_e
             "live_sessions": "live_sessions", "live_points": "live_points", "live_messages": "live_messages",
             "live_hints": "live_hints", "live_hint_receipts": "live_hint_receipts",
             "upload_log": "app_upload_log", "run_checks": "app_run_checks", "export_requests": "app_exports", "push_settings": "push_devices",
-            "push_asks": "push_asks", "device_calls": "device_calls", "display_units": "app_display_units"}
+            "push_asks": "push_asks", "device_calls": "device_calls", "display_units": "app_display_units",
+            "motion_captures": "motion_captures", "motion_samples": "motion_samples"}
 
 
 def server_tables():
@@ -649,6 +659,10 @@ the live run notifications each device signed up for and its "tell me when they'
 calls each device made (<code>agent</code> names the app and its build).</dd>
 <dt>display_units</dt><dd>The units you picked to read numbers in (<code>units</code>, JSON: wind, speed,
 distance, temperature, height, clock and date): yours once a device is linked, a device's own before.</dd>
+<dt>motion_captures, motion_samples</dt><dd>Your watch's raw motion during runs, when motion capture was on:
+one row per capture (<code>run</code> is its run) and 200 samples a second of user acceleration and gravity in
+g (<code>ax</code>&ndash;<code>gz</code>) and rotation rate in rad/s (<code>rx</code>&ndash;<code>rz</code>), in the
+watch's own axes, at <code>t_ms</code> (epoch milliseconds).</dd>
 <dt>activities, gear_kinds, activity_kinds</dt><dd>What can be ridden (<code>slug</code> is what
 <code>runs.activity</code> holds, <code>name</code> as the site shows it), the kinds of gear, and which
 gear kinds each activity takes. Only runs with <code>downwind</code> true count toward this page's

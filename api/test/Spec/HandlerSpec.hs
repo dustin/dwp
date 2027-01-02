@@ -797,6 +797,73 @@ spec = do
         , ("started", Bool False), ("ended", Bool False), ("messages", Bool False) ]
       at ["error"] (jsonBody refused) `shouldBe` Just (String "not in that crew")
 
+  describe "watch motion captures (dwp #265)" do
+    let motionSwitch w body = rawPost w [("Authorization", "Bearer sekrit"), ("Content-Type", "application/json")] "/backend/motion-switch" (encode (object body))
+        part n bytes = [("upload", String uploadId), ("part", toJSON (n :: Int)), ("data", String (TE.decodeUtf8 (B64.encode bytes)))]
+        bigPart = BS.replicate (4 * 1024 * 1024) 65
+    it "are turned down before they're sent while the switch is off, then staged in parts until the database has them" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      off <- signedPost w secretA "/app/motion/offer" [("upload", String uploadId), ("bytes", toJSON (4 * 1024 * 1024 + 3 :: Int))]
+      code off `shouldBe` 200
+      at ["motion", "accept"] (jsonBody off) `shouldBe` Just (Bool False)
+      at ["motion", "retry"] (jsonBody off) `shouldBe` Just (Bool False)
+      at ["motion", "why"] (jsonBody off) `shouldBe` Just (String "motion captures are off")
+      sw <- motionSwitch w ["on" .= True, "rider" .= ("Walter" :: Text)]
+      at ["everyone"] (jsonBody sw) `shouldBe` Just (Bool False)
+      at ["riders", "walter"] (jsonBody sw) `shouldBe` Just (Bool True)
+      -- a run that isn't here yet: later
+      early <- signedPost w secretA "/app/motion/offer" [("upload", String copyId), ("bytes", toJSON (10 :: Int))]
+      at ["motion", "retry"] (jsonBody early) `shouldBe` Just (Bool True)
+      r <- signedPost w secretA "/app/motion/offer" [("upload", String uploadId), ("bytes", toJSON (4 * 1024 * 1024 + 3 :: Int))]
+      at ["motion", "accept"] (jsonBody r) `shouldBe` Just (Bool True)
+      at ["motion", "parts"] (jsonBody r) `shouldBe` Just (toJSON (2 :: Int))
+      p1 <- signedPost w secretA "/app/motion/part" (part 1 "xyz")
+      at ["motion", "have"] (jsonBody p1) `shouldBe` Just (toJSON [1 :: Int])
+      at ["motion", "complete"] (jsonBody p1) `shouldBe` Just (Bool False)
+      wrong <- signedPost w secretA "/app/motion/part" (part 0 "short")
+      at ["motion", "why"] (jsonBody wrong) `shouldBe` Just (String "that part is the wrong size")
+      none <- getAuth w "/backend/motion"
+      at ["captures"] (jsonBody none) `shouldBe` Just (toJSONList [])
+      p0 <- signedPost w secretA "/app/motion/part" (part 0 bigPart)
+      at ["motion", "have"] (jsonBody p0) `shouldBe` Just (toJSON [0, 1 :: Int])
+      at ["motion", "complete"] (jsonBody p0) `shouldBe` Just (Bool True)
+      -- offered again, same size: nothing to send
+      again <- signedPost w secretA "/app/motion/offer" [("upload", String uploadId), ("bytes", toJSON (4 * 1024 * 1024 + 3 :: Int))]
+      at ["motion", "complete"] (jsonBody again) `shouldBe` Just (Bool True)
+      ready <- getAuth w "/backend/motion"
+      at ["captures", "0", "upload"] (jsonBody ready) `shouldBe` Just (String uploadId)
+      at ["captures", "0", "rider"] (jsonBody ready) `shouldBe` Just (String "walter")
+      file <- getAuth w ("/backend/motion/" <> TE.encodeUtf8 uploadId <> "/file")
+      code file `shouldBe` 200
+      simpleBody file `shouldBe` LBS.fromStrict (bigPart <> "xyz")
+      done <- rawPost w [("Authorization", "Bearer sekrit")] ("/backend/motion/" <> TE.encodeUtf8 uploadId <> "/done") ""
+      at ["dropped"] (jsonBody done) `shouldBe` Just (Bool True)
+      gone <- getAuth w "/backend/motion"
+      at ["captures"] (jsonBody gone) `shouldBe` Just (toJSONList [])
+
+    it "drops what was staged when the switch goes off partway" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      _ <- motionSwitch w ["on" .= True]
+      r <- signedPost w secretA "/app/motion/offer" [("upload", String uploadId), ("bytes", toJSON (4 * 1024 * 1024 + 3 :: Int))]
+      at ["motion", "accept"] (jsonBody r) `shouldBe` Just (Bool True)
+      _ <- signedPost w secretA "/app/motion/part" (part 1 "xyz")
+      -- everyone on, walter off: walter's setting wins
+      _ <- motionSwitch w ["on" .= False, "rider" .= ("walter" :: Text)]
+      p0 <- signedPost w secretA "/app/motion/part" (part 0 bigPart)
+      at ["motion", "accept"] (jsonBody p0) `shouldBe` Just (Bool False)
+      -- back to everyone's: on, and it starts over
+      sw <- motionSwitch w ["on" .= Null, "rider" .= ("walter" :: Text)]
+      at ["riders"] (jsonBody sw) `shouldBe` Just (object [])
+      again <- signedPost w secretA "/app/motion/offer" [("upload", String uploadId), ("bytes", toJSON (4 * 1024 * 1024 + 3 :: Int))]
+      at ["motion", "have"] (jsonBody again) `shouldBe` Just (toJSONList [])
+      -- everyone's switch can't be null
+      bad <- motionSwitch w ["on" .= Null]
+      code bad `shouldBe` 400
+
   describe "display units (dwp #255)" do
     it "are the person's: kept for the unlinked device, then its rider, and in every state" do
       w <- newWorld

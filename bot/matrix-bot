@@ -277,6 +277,8 @@ HELP_PEOPLE = [
     ("!bans", "who's banned from live sharing, and until when"),
     ("!push off", "stop every phone and watch notification at once, Need help included; each is posted to the admin room instead"),
     ("!push on", "start notifications again (!push alone says which it is)"),
+    ("!motion on|off", "let everyone send watch motion captures, or nobody (!motion alone says who may)"),
+    ("!motion on|off|default <rider>", "the same for one rider; default puts them back on everyone's setting"),
     ("!admin walter", "give a rider the admin controls in the apps (they need a linked device; admins can then add others there)"),
     ("!unadmin walter", "take them away"),
     ("!admins", "who has the admin controls in the apps"),

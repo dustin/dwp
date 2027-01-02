@@ -330,6 +330,26 @@ class RequestsTest(Work):
         self.assertEqual(live("!push", ["maybe"], call), "Use !push, !push off or !push on.")
         self.assertEqual(asked, [("/backend/push", {"off": True}), ("/backend/push", {"off": False}), ("/backend/push", None)])
 
+    def test_motion_switch(self):
+        asked = []
+
+        def call(path, body=None):
+            asked.append((path, body))
+            return {"everyone": False, "riders": {"dustin": True}}
+        live = app_people.live_text
+        self.assertEqual(live("!motion", [], call), "📈 Motion captures are off for everyone, except: dustin on.")
+        live("!motion", ["on"], call, "room-admin")
+        live("!motion", ["default", "Walter"], call)
+        self.assertEqual(live("!motion", ["maybe"], call),
+                         "Use !motion, !motion on|off (everyone) or !motion on|off|default <rider>.")
+        self.assertEqual(asked, [("/backend/motion-switch", None),
+                                 ("/backend/motion-switch", {"on": True, "by": "room-admin"}),
+                                 ("/backend/motion-switch", {"on": None, "by": "bot", "rider": "walter"})])
+        self.assertEqual(app_people.admin_text({"op": "motion", "by": "dustin", "rider": "walter", "on": False}),
+                         "🛠 dustin (app): turned motion captures off for walter.")
+        self.assertEqual(app_people.admin_text({"op": "motion", "by": "dustin", "rider": None, "on": True}),
+                         "🛠 dustin (app): turned motion captures on for everyone.")
+
     def test_live_commands(self):
         asked = []
 

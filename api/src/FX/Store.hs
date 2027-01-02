@@ -69,6 +69,13 @@ module FX.Store
   , logAdmin
   , crewRosters
   , changeCrew
+  , motionSwitch
+  , setMotionSwitch
+  , offerMotion
+  , storeMotionPart
+  , motionReady
+  , motionFile
+  , motionDone
   , SyncPage (..)
   ) where
 
@@ -84,6 +91,7 @@ import           API.Events      (DeviceRow, EventBatch, StoredEvent)
 import           API.Exports     (ExportRow)
 import           API.Health      (WorkoutReq, WorkoutRow)
 import           API.Live        (Sharer)
+import           API.Motion      (CaptureRow, MotionOffer, MotionPart, MotionReply, Switch)
 import           API.Push        (Ask, Registration, Target)
 import           API.Requests    (RequestRow)
 import           API.RunChecks   (CheckReq)
@@ -231,5 +239,19 @@ data Store :: Effect where
   -- | An admin's change to a crew: the crew as it now stands (as it stood,
   -- for a delete), or why not.
   ChangeCrew :: CrewChange -> Store m (Check CrewRow)
+  -- | Who may send watch motion captures ("API.Motion", dwp #265).
+  MotionSwitch :: Store m Switch
+  -- | Everyone's switch, or a rider's (Nothing: back to everyone's).
+  SetMotionSwitch :: Maybe Rider -> Maybe Bool -> Timestamp -> Store m Switch
+  -- | A capture offered: whether to send it, and the parts already here.
+  OfferMotion :: Device -> MotionOffer -> Timestamp -> Store m (Check MotionReply)
+  -- | One part of an offered capture.
+  StoreMotionPart :: Device -> MotionPart -> Timestamp -> Store m (Check MotionReply)
+  -- | The complete captures, for the dwp database.
+  MotionReady :: Store m [CaptureRow]
+  -- | A complete capture's file.
+  MotionFile :: Text -> Store m (Maybe ByteString)
+  -- | The dwp database has it: drop it. False: there was none.
+  MotionDone :: Text -> Store m Bool
 
 makeEffect ''Store
