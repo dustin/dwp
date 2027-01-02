@@ -170,6 +170,8 @@ object Recorder {
         val icon: Int,
         /** Record the heart rate sensor (the watch). */
         val heartRate: Boolean,
+        /** Record motion too when it's turned on (the watch: MotionCapture, dwp #253). */
+        val motion: Boolean = false,
         val sink: RunSink,
         /** Called on the recorder thread when a run starts, stops or Live changes. */
         val onChange: () -> Unit = {},
@@ -496,6 +498,7 @@ object Recorder {
         observe()
         tick()
         LiveSender.begin(h.session)
+        if (config.motion) MotionCapture.start(ctx, h.session)?.let { log("motion-failed", it) }
     }
 
     /**
@@ -756,6 +759,13 @@ object Recorder {
     }
 
     /** Something that could explain a gap (#83): to the journal at once, and the GPX at the end. Recorder thread only. */
+    /** An event written at Stop, while saving. */
+    private fun stopped(e: String, d: String) {
+        val ev = RecorderEvent(System.currentTimeMillis() / 1000.0, e, d)
+        events += ev
+        note { journal?.event(ev) }
+    }
+
     private fun log(e: String, d: String? = null) {
         if (state.value.phase != Phase.RUNNING) return
         val ev = RecorderEvent(System.currentTimeMillis() / 1000.0, e, d)
@@ -940,6 +950,8 @@ object Recorder {
         runCatching { ctx.getSystemService(NotificationManager::class.java)?.cancel(LAND_ASK_ID) }
         ticker?.cancel()
         unlisten()
+        // while the phase still takes events
+        if (config.motion) MotionCapture.stop()?.let { stopped("motion", it) }
         val now = System.currentTimeMillis() / 1000.0
         val end = if (auto) minOf(now, (stats.lastMoved ?: stats.started) + 30) else now
         note { journal?.end(end) }
@@ -956,6 +968,7 @@ object Recorder {
         withTimeoutOrNull(15_000) { LiveSender.finish() }
         releaseWake()
         stopService()
+        if (config.motion) MotionUploads.kick()
     }
 
     /** Back to the pages after the summary. */

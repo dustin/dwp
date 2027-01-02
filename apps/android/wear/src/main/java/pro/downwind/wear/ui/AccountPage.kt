@@ -37,6 +37,7 @@ import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CompactChip
 import androidx.wear.compose.material.Text
 import pro.downwind.wear.Runs
+import pro.downwind.wear.record.MotionCapture
 import pro.downwind.wear.record.RunUploads
 import pro.downwind.wear.feed.Account
 
@@ -65,6 +66,8 @@ fun AccountPage() {
     val uploads by RunUploads.log.collectAsState()
     val notLinked by RunUploads.notLinkedUntil.collectAsState()
     LaunchedEffect(Unit) { RunUploads.kick() }
+    val ctx = LocalContext.current
+    var motion by remember { mutableStateOf(MotionCapture.enabled(ctx)) }
 
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -155,6 +158,18 @@ fun AccountPage() {
             item { Text("Device ${id.take(8)}", fontSize = 11.sp, color = Secondary, fontFamily = FontFamily.Monospace) }
         }
         item { RecentRuns(uploads.uploads, notLinked > System.currentTimeMillis()) }
+        // A test (dwp #253): the watch's motion during runs, about 20 MB an hour, to downwind.pro when it's on for you there.
+        item {
+            CompactChip(
+                onClick = { motion = !motion; MotionCapture.setEnabled(ctx, motion) },
+                label = { Text(if (motion) "Record motion: on" else "Record motion: off", fontSize = 12.sp) },
+                colors = ChipDefaults.secondaryChipColors(),
+            )
+        }
+        if (motion) item {
+            Text("Test: saves the watch's motion during runs and sends it to downwind.pro, about 20 MB an hour.",
+                fontSize = 11.sp, color = Secondary, textAlign = TextAlign.Center)
+        }
     }
 }
 

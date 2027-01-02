@@ -113,6 +113,7 @@ object RunUploads : RunSink {
         } finally {
             stepping.unlock()
         }
+        MotionUploads.kick() // motion captures follow their runs (dwp #253)
     }
 
     @Serializable
