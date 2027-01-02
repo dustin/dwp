@@ -62,7 +62,7 @@ data MotionOffer = MotionOffer {upload :: Text, bytes :: Int}
 
 parseOffer :: Object -> Check MotionOffer
 parseOffer o = do
-  upload <- orRefuse "upload is the run's upload id" (uploadId (uploadKey o))
+  upload <- either (const (refuse "upload is the run's upload id")) Right (uploadId (uploadKey o))
   n <- orRefuse ("bytes is the file's size, at most " <> T.pack (show maxBytes))
     (field "bytes" o >>= asInt >>= keep (\x -> x >= 1 && x <= maxBytes))
   Right MotionOffer {upload, bytes = n}
@@ -73,7 +73,7 @@ data MotionPart = MotionPart {upload :: Text, part :: Int, content :: ByteString
 
 parsePart :: Object -> Check MotionPart
 parsePart o = do
-  upload <- orRefuse "upload is the run's upload id" (uploadId (uploadKey o))
+  upload <- either (const (refuse "upload is the run's upload id")) Right (uploadId (uploadKey o))
   n <- orRefuse "part is a number from 0" (field "part" o >>= asInt >>= keep (>= 0))
   raw <- orRefuse "data is base64" (field "data" o >>= asText)
   content <- either (const (refuse "data is base64")) Right (B64.decode (TE.encodeUtf8 raw))
