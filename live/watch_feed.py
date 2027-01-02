@@ -606,7 +606,8 @@ def swell_forecast(doc, now):
     missing or more than two days old: {updated, big (ft), headsUp (null or
     {text, short, from, to, through, peak {t, hs, tp, dp}, pulses [{t, tp,
     dp, hs}]}), days [{day, hs, tp, dp}] (each Hawaiʻi day's biggest hour
-    06:00–18:00), hours [{t, hs, tp, dp}] every SWELL_STEP_H hours}. Times
+    06:00–18:00), hours [{t, hs, tp, dp}] every SWELL_STEP_H hours plus the
+    biggest hour and each day's hour}. Times
     are HST; hs ft, tp s, dp degrees from."""
     def ts(s):
         return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
@@ -625,6 +626,9 @@ def swell_forecast(doc, now):
         local = datetime.fromtimestamp(h["ts"], HST)
         if 6 <= local.hour <= 18 and (local.date() not in days or h["hs"] > days[local.date()]["hs"]):
             days[local.date()] = h
+    # The chart's highest point and each day row's hour go in off the steps
+    # too, so the chart's peak label says what the heads-up and the rows say.
+    keep = {id(h) for h in days.values()} | {id(max(hours, key=lambda h: h["hs"]))}
     up = doc.get("headsUp")
     try:
         if up and ts(up["to"]) > now:
@@ -638,7 +642,7 @@ def swell_forecast(doc, now):
     return {"updated": hst(ts(doc["updated"])), "big": doc.get("big"), "headsUp": up,
             "days": [{"day": d.isoformat(), **{k: h.get(k) for k in ("hs", "tp", "dp")}} for d, h in sorted(days.items())],
             "hours": [pick(h) for h in hours
-                      if datetime.fromtimestamp(h["ts"], HST).hour % SWELL_STEP_H == 0]}
+                      if datetime.fromtimestamp(h["ts"], HST).hour % SWELL_STEP_H == 0 or id(h) in keep]}
 
 
 def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=None, cams=None, counts=None,

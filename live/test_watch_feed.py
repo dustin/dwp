@@ -99,7 +99,18 @@ class SwellForecastTest(unittest.TestCase):
         self.assertEqual(s["headsUp"]["peak"]["t"], "2026-12-25T13:00:00-10:00")
         self.assertEqual([d["day"] for d in s["days"]], ["2026-12-23", "2026-12-24", "2026-12-25"])
         self.assertEqual(s["hours"][0]["t"], "2026-12-23T09:00:00-10:00")  # 08:00 is an hour back, off the 3 h steps
-        self.assertTrue(all(int(h["t"][11:13]) % 3 == 0 for h in s["hours"]))
+        off = [h["t"][11:13] for h in s["hours"] if int(h["t"][11:13]) % 3]
+        self.assertEqual(off, ["13"])
+        self.assertEqual(s["hours"][-1]["t"], "2026-12-25T13:00:00-10:00")  # the peak, same hour as the heads-up's
+
+    def test_chart_peak_matches_the_heads_up(self):
+        # Like 2027-01-07: the peak at 08:00 (17.5 s) sat between the 06:00 and 09:00 steps (17.2 s).
+        hours = [{"t": f"2026-12-24T{h:02d}:00:00Z", "hs": 10.0, "tp": 16.0, "dp": 330.0} for h in range(24)]
+        hours[18] = {**hours[18], "hs": 16.2, "tp": 17.5}
+        hours[19] = {**hours[19], "hs": 16.1, "tp": 17.2}
+        s = watch_feed.swell_forecast({**self.DOC, "hours": hours}, self.NOW)
+        top = max(s["hours"], key=lambda h: h["hs"])
+        self.assertEqual((top["t"], top["tp"]), ("2026-12-24T08:00:00-10:00", 17.5))
 
     def test_stale_or_missing(self):
         self.assertIsNone(watch_feed.swell_forecast(None, self.NOW))
