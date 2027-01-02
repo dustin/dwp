@@ -301,6 +301,8 @@ public struct Buoy: Codable, Sendable, Identifiable {
     public var lon: Double?
     public var kjHistory: [KJPoint]?
     public var spectrum: Spectrum?
+    /// The wave model's forecast at the buoy (none in older feeds, or when the model didn't answer).
+    public var forecast: SwellForecast?
 
     public var id: String { site }
 

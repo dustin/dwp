@@ -100,6 +100,14 @@ final class DecodeTests: XCTestCase {
         // No period in nw_hawaii's report: still decodes, no kJ.
         XCTAssertNil(f.buoys[2].period)
         XCTAssertNil(f.buoys[2].kj)
+        // nw_hawaii's forecast (the global model, 2027-01-02): no "big", no heads-up.
+        XCTAssertNil(w.forecast)
+        let fc = try XCTUnwrap(f.buoys[2].forecast)
+        XCTAssertEqual(fc.where, "at the buoy")
+        XCTAssertNil(fc.big)
+        XCTAssertNil(fc.headsUp)
+        XCTAssertEqual(fc.days.count, 7)
+        XCTAssertEqual(fc.days.first?.hs, 9.6)
     }
 
     func testTideHeight() throws {

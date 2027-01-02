@@ -4,17 +4,21 @@ import kotlinx.serialization.Serializable
 import java.time.Instant
 import kotlin.math.roundToInt
 
-// The north shore swell forecast in live/watch/maliko.json (watch_feed.py
-// swell_forecast, from live/swell-forecast: the PacIOOS wave model off
-// Pauwela). Heights are open-water significant height in ft, periods s,
+// A swell forecast: the north shore's in live/watch/maliko.json, and each
+// buoy's in live/watch/buoys.json (watch_feed.py swell_forecast, from
+// live/swell-forecast: the PacIOOS wave models). Heights are open-water significant height in ft, periods s,
 // directions degrees the swell comes from, times HST ISO. Mirrors
 // apps/apple/DwpFeed/Sources/DwpFeed/SwellForecast.swift.
 
 @Serializable
 data class SwellForecast(
     val updated: String,
-    /** At or above this many ft is "big" (the heads-up's threshold). */
+    /** At or above this many ft is "big" (the heads-up's threshold); none away from the north shore. */
     val big: Double? = null,
+    /** Where the model's point is: "off Pauwela", "at the buoy" (none in older feeds). */
+    val where: String? = null,
+    /** "PacIOOS WaveWatch III global" (none in older feeds). */
+    val model: String? = null,
     /** Set while a big swell is on the way or here. */
     val headsUp: SwellHeadsUp? = null,
     /** Each Hawaiʻi day's biggest daylight hour. */

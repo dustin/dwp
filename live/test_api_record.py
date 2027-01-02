@@ -12,6 +12,7 @@ from api_record import Keeper
 
 class Api(BaseHTTPRequestHandler):
     got = []
+    bodies = []
     up = True
 
     def do_POST(self):
@@ -21,6 +22,7 @@ class Api(BaseHTTPRequestHandler):
             self.end_headers()
             return
         Api.got.extend(body["records"])
+        Api.bodies.append(body["records"])
         out = json.dumps({"acked": len(body["records"])}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(out)))
@@ -53,6 +55,15 @@ class KeeperTest(unittest.TestCase):
         self.keeper.keep("rating", "b", {"kihei": 8})
         self.assertEqual([r["stamp"] for r in Api.got], ["a", "b"])
         self.assertEqual(self.keeper.waiting(), [])
+
+    def test_big_records_go_in_smaller_batches(self):
+        Api.up, Api.bodies = False, []
+        for i in range(6):
+            self.keeper.keep("swell", str(i), {"hours": "x" * 300_000})
+        Api.up = True
+        self.keeper.send()
+        self.assertEqual([r["stamp"] for r in Api.got], [str(i) for i in range(6)])
+        self.assertTrue(all(len(b) <= 2 for b in Api.bodies))  # 768 KiB a batch
 
     def test_no_api_keeps_nothing(self):
         k = Keeper(None, None, os.path.join(self.dir, "x.jsonl"))

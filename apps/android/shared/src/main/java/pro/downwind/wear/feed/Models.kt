@@ -295,6 +295,8 @@ data class Buoy(
     val lon: Double? = null,
     val kjHistory: List<KJPoint>? = null,
     val spectrum: Spectrum? = null,
+    /** The wave model's forecast at the buoy (none in older feeds, or when the model didn't answer). */
+    val forecast: SwellForecast? = null,
 ) {
     val swellTrend: SwellTrend? get() = SwellTrend.entries.firstOrNull { it.key == trend }
 

@@ -93,6 +93,14 @@ class DecodeTest {
         assertEquals(true, bins.all { it.freq in Spectrum.FREQ_LO..Spectrum.FREQ_HI })
         assertNull(f.buoys[2].period) // no period in nw_hawaii's report
         assertNull(f.buoys[2].kj)
+        // nw_hawaii's forecast (the global model, 2027-01-02): no "big", no heads-up.
+        assertNull(w.forecast)
+        val fc = f.buoys[2].forecast!!
+        assertEquals("at the buoy", fc.where)
+        assertNull(fc.big)
+        assertNull(fc.headsUp)
+        assertEquals(7, fc.days.size)
+        assertEquals(9.6, fc.days.first().hs)
     }
 
     @Test

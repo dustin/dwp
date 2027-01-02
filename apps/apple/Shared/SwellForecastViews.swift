@@ -60,7 +60,17 @@ struct SwellForecastSection: View {
     let swell: SwellForecast
     let now: Date
 
-    private var big: Double { swell.big ?? 9 }
+    /// Only the north shore's has a "big" (buoy pages elsewhere don't).
+    private var big: Double? { swell.big }
+
+    private func isBig(_ hs: Double) -> Bool { big.map { hs >= $0 } ?? false }
+
+    private var footnote: String {
+        let place = swell.where ?? "off Pauwela"
+        let model = swell.model?.contains("global") == true ? "PacIOOS global wave model" : "PacIOOS wave model"
+        let bigText = big.map { " \(Int($0)) ft or more is big." } ?? ""
+        return "Open-water height \(place) (\(model)), each day's biggest hour 06:00–18:00.\(bigText)"
+    }
 
     var body: some View {
         Text("Swell forecast").font(.headline)
@@ -75,15 +85,15 @@ struct SwellForecastSection: View {
             HStack(spacing: 6) {
                 Text(FeedTime.weekday(d.day, now: now)).frame(width: 44, alignment: .leading)
                 Text("\(Units.current.heightWhole(d.hs))")
-                    .fontWeight(d.hs >= big ? .bold : .regular)
-                    .foregroundStyle(d.hs >= big ? headsUpColor : .primary)
+                    .fontWeight(isBig(d.hs) ? .bold : .regular)
+                    .foregroundStyle(isBig(d.hs) ? headsUpColor : .primary)
                 Text("@ \(Int(d.tp.rounded())) s").foregroundStyle(.secondary)
                 Spacer()
                 Text("\(Compass.downwindArrow(Int(d.dp))) \(Int(d.dp))°").foregroundStyle(.secondary)
             }
             .font(.footnote.monospacedDigit())
         }
-        Text("Open-water height off Pauwela (PacIOOS wave model), each day's biggest hour 06:00–18:00. \(Int(big)) ft or more is big.")
+        Text(footnote)
             .font(.caption2).foregroundStyle(.secondary)
     }
 
@@ -92,9 +102,11 @@ struct SwellForecastSection: View {
         let points = swell.hours.compactMap { h in h.date.map { (date: $0, hour: h) } }
         let peak = points.max { $0.hour.hs < $1.hour.hs }
         return Chart {
-            RuleMark(y: .value("Big", big))
-                .foregroundStyle(headsUpColor.opacity(0.8))
-                .lineStyle(StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            if let big {
+                RuleMark(y: .value("Big", big))
+                    .foregroundStyle(headsUpColor.opacity(0.8))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            }
             ForEach(points, id: \.hour.t) { p in
                 LineMark(x: .value("Time", p.date), y: .value("ft", p.hour.hs))
                     .interpolationMethod(.catmullRom)
@@ -108,7 +120,7 @@ struct SwellForecastSection: View {
                     }
             }
         }
-        .chartYScale(domain: 0...max(big + 3, ((peak?.hour.hs ?? 0) / 3).rounded(.up) * 3 + 2))
+        .chartYScale(domain: 0...max((big ?? 0) + 3, ((peak?.hour.hs ?? 0) / 3).rounded(.up) * 3 + 2))
         .chartXAxis {
             AxisMarks(values: .stride(by: .day)) { _ in
                 AxisGridLine()

@@ -26,6 +26,7 @@ import sys
 import urllib.request
 
 BATCH = 50
+BATCH_BYTES = 768 * 1024  # dwp-api takes a body of up to 1 MiB; a swell record is ~150 KB
 
 
 def log(msg):
@@ -78,7 +79,13 @@ class Keeper:
         records = self.waiting()
         sent = 0
         while sent < len(records):
-            batch = records[sent:sent + BATCH]
+            batch, size = [], 0
+            for r in records[sent:sent + BATCH]:
+                n = len(json.dumps(r, ensure_ascii=False).encode())
+                if batch and size + n > BATCH_BYTES:
+                    break
+                batch.append(r)
+                size += n
             req = urllib.request.Request(
                 f"{self.api}/backend/records", method="POST",
                 data=json.dumps({"records": batch}, ensure_ascii=False).encode(),

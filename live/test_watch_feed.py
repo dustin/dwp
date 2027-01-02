@@ -139,6 +139,55 @@ class SwellForecastTest(unittest.TestCase):
         self.assertEqual(up["short"], "Big swell · Tue 12 ft")
         self.assertIn("Peaks ~12 ft Tue", up["text"])
 
+    def test_hours_missing_a_period_or_direction_are_left_out(self):
+        hours = [dict(h) for h in self.DOC["hours"]]
+        hours[20]["tp"] = None  # 2026-12-23T20:00Z, 10:00 HST: would be a 3 h step
+        s = watch_feed.swell_forecast({**self.DOC, "hours": hours}, self.NOW)
+        self.assertNotIn("2026-12-23T10:00:00-10:00", [h["t"] for h in s["hours"]])
+        self.assertTrue(all(h["tp"] is not None for h in s["hours"]))
+
+    def test_buoy_forecasts(self):
+        sb = {"updated": self.DOC["updated"],
+              "buoys": {"nw_hawaii": {"point": {"lat": 24.475, "lon": -162.03, "name": "at the buoy"},
+                                      "model": "PacIOOS WaveWatch III global", "hours": self.DOC["hours"]}}}
+        p = watch_feed.buoy_forecast("pauwela", self.DOC, sb, self.NOW)
+        self.assertEqual(p["big"], 9.0)
+        self.assertIsNotNone(p["headsUp"])
+        nw = watch_feed.buoy_forecast("nw_hawaii", self.DOC, sb, self.NOW)
+        self.assertEqual((nw["big"], nw["headsUp"], nw["where"]), (None, None, "at the buoy"))
+        self.assertEqual(len(nw["days"]), 3)
+        self.assertIsNone(watch_feed.buoy_forecast("hilo", self.DOC, sb, self.NOW))
+        self.assertIsNone(watch_feed.buoy_forecast("hilo", self.DOC, None, self.NOW))
+        files = watch_feed.build({}, {}, None, {}, self.NOW, swell=self.DOC, swell_buoys=sb)
+        got = {b["site"]: b["forecast"] is not None for b in files["live/watch/buoys.json"]["buoys"]}
+        self.assertEqual({k for k, v in got.items() if v}, {"pauwela", "nw_hawaii"})
+
+    def test_buoy_models(self):
+        import importlib.machinery
+        import importlib.util
+        import os
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "swell-forecast")
+        spec = importlib.util.spec_from_loader("swell_forecast", importlib.machinery.SourceFileLoader("swell_forecast", path))
+        sf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sf)
+        self.assertEqual({b[0] for b in sf.BUOYS} | {"pauwela"}, {b[0] for b in watch_feed.BUOYS})
+        asked = {}
+        csv = "time,Thgt,Tper,Tdir,shgt,sper,sdir,whgt\nUTC,m,s,deg,m,s,deg,m\n2026-12-23T18:00:00Z,2,14,320,1.5,14,320,1\n"
+
+        def fetch(now, lat, lon, model):
+            asked[(lat, round(lon, 3))] = model
+            if model == "ww3_global" and lat < 18:
+                raise OSError("down")
+            return csv
+        out = sf.buoy_forecasts(None, fetch=fetch)
+        self.assertEqual(asked[(21.671, 201.882)], "ww3_hawaii")
+        self.assertEqual(asked[(19.779, 205.03)], "ww3_hawaii")
+        self.assertEqual(asked[(24.475, 197.97)], "ww3_global")
+        self.assertEqual(asked[(23.534, 206.248)], "ww3_global")
+        self.assertNotIn("sw_hawaii", out)  # a failed fetch leaves that buoy out
+        self.assertEqual(out["nw_hawaii"]["model"], "PacIOOS WaveWatch III global")
+        self.assertEqual(out["waimea"]["hours"][0]["hs"], 6.6)
+
 
 class BlendRowsTest(unittest.TestCase):
     def test_kanaha_borrows_hookipa_models(self):

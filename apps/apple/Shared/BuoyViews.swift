@@ -322,6 +322,11 @@ struct BuoyPage: View {
             }
         }
         #if os(iOS)
+        // The model's forecast at the buoy, offline or not (phone only: the watch's buoy pages stay small).
+        if let f = b.forecast {
+            Divider()
+            SwellForecastSection(swell: f, now: now)
+        }
         if let url = URL(string: "https://downwind.pro/buoy/\(b.site).html") {
             Link("Full page on downwind.pro", destination: url).font(.footnote).padding(.top, 8)
         }

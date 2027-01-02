@@ -405,9 +405,9 @@ def spectrum(rows):
     return {"stamp": hst(last), "bins": [[r["freq"], round(r["energy"], 3), round(r["dir"])] for r in bins]}
 
 
-def buoy_detail(site, label, where, swell, parts, spec, now, at=None):
+def buoy_detail(site, label, where, swell, parts, spec, now, at=None, forecast=None):
     """buoy() plus where it is (words, and lat, lon from at), its kJ over the last KJ_HOURS ([{stamp,
-    kJ}]) and its latest spectrum: one entry of buoys.json."""
+    kJ}]), its latest spectrum and forecast (swell_forecast's, or None): one entry of buoys.json."""
     out = buoy(site, label, swell, parts, now)
     out["where"] = where
     if at:
@@ -415,7 +415,22 @@ def buoy_detail(site, label, where, swell, parts, spec, now, at=None):
     out["kjHistory"] = [{"stamp": hst(t), "kj": round(k)} for t, k in sorted(_kj_by_time(parts).items())
                         if now - t <= KJ_HOURS * HOUR]
     out["spectrum"] = spectrum(spec)
+    out["forecast"] = forecast
     return out
+
+
+def buoy_forecast(site, swell, swell_buoys, now):
+    """A buoy's swell forecast for buoys.json: Pauwela's is the north shore's
+    (live/swell.json, heads-up and all), the rest live/swell-buoys.json's,
+    with no heads-up and no "big"."""
+    if site == "pauwela":
+        return swell_forecast(swell, now)
+    try:
+        b = (swell_buoys or {})["buoys"][site]
+        doc = {"updated": swell_buoys["updated"], "hours": b["hours"], "point": b.get("point"), "model": b.get("model")}
+    except (KeyError, TypeError):
+        return None
+    return swell_forecast(doc, now)
 
 
 # MARK: tides
@@ -617,7 +632,8 @@ def swell_forecast(doc, now):
         hours = [{**h, "ts": ts(h["t"])} for h in doc["hours"]]
     except (KeyError, TypeError, ValueError):
         return None
-    hours = [h for h in hours if h["ts"] >= now - HOUR and h.get("hs") is not None]
+    # The apps need all three in every hour; the model can leave one out.
+    hours = [h for h in hours if h["ts"] >= now - HOUR and all(h.get(k) is not None for k in ("hs", "tp", "dp"))]
     if not hours:
         return None
     pick = lambda h: {"t": hst(h["ts"]), "hs": h["hs"], "tp": h.get("tp"), "dp": h.get("dp")}
@@ -639,20 +655,22 @@ def swell_forecast(doc, now):
             up = None
     except (KeyError, TypeError, ValueError, AttributeError):
         up = None  # a heads-up we can't read: the chart without it, every other file as usual
+    point = doc.get("point") or {}
     return {"updated": hst(ts(doc["updated"])), "big": doc.get("big"), "headsUp": up,
+            "where": point.get("name"), "model": doc.get("model"),
             "days": [{"day": d.isoformat(), **{k: h.get(k) for k in ("hs", "tp", "dp")}} for d, h in sorted(days.items())],
             "hours": [pick(h) for h in hours
                       if datetime.fromtimestamp(h["ts"], HST).hour % SWELL_STEP_H == 0 or id(h) in keep]}
 
 
 def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=None, cams=None, counts=None,
-          alerts=None, swell=None):
+          alerts=None, swell=None, swell_buoys=None):
     """{key: object} for every watch file. recent is Weather.recent(),
     extra Weather.extra, rating Weather.rating, forecasts {site: rows},
     buoys {site: (swell rows, partition rows, spectrum rows)}, tides {station: extremes},
     motion and cams Weather.motion and Weather.cams, counts {spot:
     {runs: [...]}} (dwp-api GET /public/runs) for today's runs, alerts live/alerts.json's alerts,
-    swell live/swell.json."""
+    swell live/swell.json, swell_buoys live/swell-buoys.json."""
     buoys, tides, motion, cams, counts = buoys or {}, tides or {}, motion or {}, cams or {}, counts or {}
     files, summary = {}, {"updated": hst(now), "spots": {}}
     for spot, s in SPOTS.items():
@@ -693,7 +711,8 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
     files["live/watch/summary.json"] = summary
     files["live/watch/buoys.json"] = {
         "updated": hst(now),
-        "buoys": [buoy_detail(site, label, where, *buoys.get(site, ([], [], [])), now, at=(lat, lon))
+        "buoys": [buoy_detail(site, label, where, *buoys.get(site, ([], [], [])), now, at=(lat, lon),
+                              forecast=buoy_forecast(site, swell, swell_buoys, now))
                   for site, label, where, lat, lon in BUOYS]}
     return files
 

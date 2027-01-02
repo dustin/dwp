@@ -318,6 +318,8 @@ fun BuoyScreen(site: String) {
                 }
             }
         }
+        // The model's forecast at the buoy, offline or not.
+        b.forecast?.let { f -> item { SwellForecastSection(f, now) } }
         item {
             T("Full page on downwind.pro ›", Small, Color(0xFF0A84FF), modifier = Modifier.clickable {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://downwind.pro/buoy/${b.site}.html")))

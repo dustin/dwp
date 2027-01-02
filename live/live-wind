@@ -252,16 +252,19 @@ class Alerts(Every):
 
 
 class Swell(Every):
-    """The north shore swell forecast, live/swell.json as live/swell-forecast
-    keeps it (over the CDN; it changes every few hours)."""
+    """The swell forecasts, live/swell.json (north shore) and
+    live/swell-buoys.json (the other buoys) as live/swell-forecast keeps
+    them (over the CDN; they change every few hours)."""
 
     every = SWELL_EVERY
 
+    files = {"north": "live/swell.json", "buoys": "live/swell-buoys.json"}
+
     def keys(self):
-        return {"north"}
+        return set(self.files)
 
     def read(self, key, now):
-        body = fetch(f"{FORECAST_BASE}live/swell.json", timeout=30)
+        body = fetch(f"{FORECAST_BASE}{self.files[key]}", timeout=30)
         try:
             return body and json.loads(body)
         except ValueError as e:
@@ -295,7 +298,7 @@ def write_watch(weather, sources, dry_run=False):
                              buoys=buoys.get(), tides=tides.get(),
                              motion=motion, cams=cams, counts=counts(API),
                              alerts=(alerts.get().get("maui") or {}).get("alerts"),
-                             swell=swell.get().get("north"))
+                             swell=swell.get().get("north"), swell_buoys=swell.get().get("buoys"))
     for key, obj in files.items():
         upload(key, obj, dry_run)
 

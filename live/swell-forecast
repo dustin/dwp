@@ -7,6 +7,12 @@ a point in open water off Pauwela, and a heads-up when it says a big swell
 The Maliko page and the hub read it (web/lib/components/swell-forecast.js);
 the heads-up is worked out here so every reader says the same thing.
 
+It also keeps live/swell-buoys.json: the same hours at each other buoy the
+buoy pages show (Pauwela's is live/swell.json's point), from ww3_hawaii
+where its grid reaches and the PacIOOS global model (ww3_global, 0.5°)
+for the far offshore buoys. No heads-up there: that's north shore only.
+{updated, buoys: {site: {point {lat, lon, name}, model, hours}}}.
+
     swell-forecast [--every SECONDS] [--once] [--dry-run] [--file ERDDAP.csv]
 
 --file reads a saved ERDDAP .csv response instead of fetching (for
@@ -41,9 +47,24 @@ from api_record import Keeper  # noqa: E402
 
 DEST = (os.environ.get("DWP_DEST") or "s3:db.downwind.pro").rstrip("/") + "/"
 KEY = "live/swell.json"
-ERDDAP = "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ww3_hawaii.csv"
+BUOYS_KEY = "live/swell-buoys.json"
+ERDDAP = "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/{}.csv"
 # Open water just off Pauwela (the model's grid is 0.05°, longitude 0–360).
 LAT, LON = 21.05, 203.6
+# ww3_hawaii's grid (lat, lon 0–360); outside it, ww3_global.
+HAWAII = ((18.0, 23.0), (199.0, 206.0))
+MODELS = {"ww3_hawaii": "PacIOOS WaveWatch III Hawaiʻi", "ww3_global": "PacIOOS WaveWatch III global"}
+# The buoys of live/watch_feed.py BUOYS but Pauwela (live/swell.json's point).
+BUOYS = [
+    ("waimea", 21.671, -158.118),
+    ("mokapu", 21.414, -157.681),
+    ("n_hawaii", 23.534, -153.752),
+    ("nw_hawaii", 24.475, -162.03),
+    ("hilo", 19.779, -154.97),
+    ("barbers_point", 21.323, -158.149),
+    ("sw_hawaii", 17.07, -157.755),
+    ("se_hawaii", 17.504, -152.197),
+]
 VARS = ["Thgt", "Tper", "Tdir", "shgt", "sper", "sdir", "whgt"]
 HEADERS = ["Content-Encoding: gzip", "Content-Type: application/json",
            "Cache-Control: public, max-age=300"]
@@ -64,14 +85,20 @@ def log(msg):
     print(f"{time.strftime('%F %T')} swell-forecast: {msg}", file=sys.stderr, flush=True)
 
 
-def fetch(path=None, now=None):
+def model_for(lat, lon):
+    """The finest model whose grid has the point (lon 0–360)."""
+    (la0, la1), (lo0, lo1) = HAWAII
+    return "ww3_hawaii" if la0 <= lat <= la1 and lo0 <= lon <= lo1 else "ww3_global"
+
+
+def fetch(path=None, now=None, lat=LAT, lon=LON, model="ww3_hawaii"):
     if path:
         with open(path) as f:
             return f.read()
     now = now or datetime.now(timezone.utc)
     start = now.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
-    sub = f"[({start}):1:(last)][(0.0)][({LAT})][({LON})]"
-    url = ERDDAP + "?" + ",".join(v + sub for v in VARS)
+    sub = f"[({start}):1:(last)][(0.0)][({lat})][({lon})]"
+    url = ERDDAP.format(model) + "?" + ",".join(v + sub for v in VARS)
     url = url.replace("[", "%5B").replace("]", "%5D")
     # The server resets TLS 1.3 handshakes now and then.
     ctx = ssl.create_default_context()
@@ -159,22 +186,42 @@ def heads_up(hours):
             "short": f"Big {name} · {day} {ft(peak['hs'])}{secs(peak['tp'])}"}
 
 
-def upload(doc, dry_run):
+def buoy_forecasts(now, fetch=fetch):
+    """{site: {point, model, hours}} for each of BUOYS the models answer
+    for; one that fails is left out (its page shows no forecast)."""
+    out = {}
+    for site, lat, lon in BUOYS:
+        lon360 = lon % 360
+        model = model_for(lat, lon360)
+        try:
+            hours = parse(fetch(now=now, lat=lat, lon=lon360, model=model))
+        except Exception as e:
+            log(f"{site}: {model} failed: {e!r}")
+            continue
+        if hours:
+            out[site] = {"point": {"lat": lat, "lon": lon, "name": "at the buoy"},
+                         "model": MODELS[model], "hours": hours}
+    return out
+
+
+def upload(doc, dry_run, key=KEY):
     body = gzip.compress(json.dumps(doc, separators=(",", ":")).encode(), mtime=0)
     if dry_run:
-        log(f"would write {KEY}: {json.dumps({**doc, 'hours': f'{len(doc['hours'])} hours'}, indent=1)}")
+        brief = {**doc, "hours": f"{len(doc['hours'])} hours"} if "hours" in doc else \
+            {**doc, "buoys": {s: f"{len(b['hours'])} hours, {b['model']}" for s, b in doc["buoys"].items()}}
+        log(f"would write {key}: {json.dumps(brief, indent=1)}")
         return True
     with tempfile.NamedTemporaryFile(suffix=".json.gz", delete=False) as tmp:
         tmp.write(body)
         tmp_path = tmp.name
     try:
-        args = ["rclone", "copyto", tmp_path, DEST + KEY, "--no-check-dest",
+        args = ["rclone", "copyto", tmp_path, DEST + key, "--no-check-dest",
                 "--s3-no-head", "--s3-no-check-bucket"]
         for h in HEADERS:
             args += ["--header-upload", h]
         r = subprocess.run(args, capture_output=True)
         if r.returncode != 0:
-            log(f"writing {KEY} failed: {r.stderr.decode(errors='replace').strip()}")
+            log(f"writing {key} failed: {r.stderr.decode(errors='replace').strip()}")
         return r.returncode == 0
     finally:
         os.unlink(tmp_path)
@@ -197,11 +244,15 @@ def main(argv=None):
                 doc = {"updated": now.isoformat(timespec="seconds"), "model": "PacIOOS WaveWatch III Hawaiʻi",
                        "point": {"lat": LAT, "lon": LON - 360, "name": "off Pauwela"}, "big": BIG_FT,
                        "hours": hours, "headsUp": heads_up(hours)}
+                buoys = {} if args.file else buoy_forecasts(now)
                 if not args.dry_run:
-                    keeper.keep("swell", doc["updated"], doc)  # every forecast, for the dwp database (dwp #184)
+                    # every forecast, for the dwp database (dwp #184); the buoys' in the same record
+                    keeper.keep("swell", doc["updated"], {**doc, "buoys": buoys})
                 if upload(doc, args.dry_run):
                     log(f"{len(hours)} hours to {hours[-1]['t']}; "
                         + (doc["headsUp"]["short"] if doc["headsUp"] else "nothing big"))
+                if buoys and upload({"updated": doc["updated"], "buoys": buoys}, args.dry_run, BUOYS_KEY):
+                    log(f"buoys: {len(buoys)} of {len(BUOYS)}")
             else:
                 log("no hours in the response")
         except Exception as e:

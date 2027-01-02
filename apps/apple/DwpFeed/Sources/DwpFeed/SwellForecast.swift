@@ -1,14 +1,19 @@
 import Foundation
 
-// The north shore swell forecast in live/watch/maliko.json (watch_feed.py
-// swell_forecast, from live/swell-forecast: the PacIOOS wave model off
-// Pauwela). Heights are open-water significant height in ft, periods s,
+// A swell forecast: the north shore's in live/watch/maliko.json, and each
+// buoy's in live/watch/buoys.json (watch_feed.py swell_forecast, from
+// live/swell-forecast: the PacIOOS wave models). Heights are open-water significant height in ft, periods s,
 // directions degrees the swell comes from, times HST ISO.
 
 public struct SwellForecast: Codable, Sendable {
     public var updated: String
-    /// At or above this many ft is "big" (the heads-up's threshold).
+    /// At or above this many ft is "big" (the heads-up's threshold); none
+    /// away from the north shore.
     public var big: Double?
+    /// Where the model's point is: "off Pauwela", "at the buoy" (none in older feeds).
+    public var `where`: String?
+    /// "PacIOOS WaveWatch III global" (none in older feeds).
+    public var model: String?
     /// Set while a big swell is on the way or here.
     public var headsUp: SwellHeadsUp?
     /// Each Hawaiʻi day's biggest daylight hour.
