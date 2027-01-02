@@ -96,8 +96,9 @@ export function swellForecastCard(fc, {resize, title = "North shore swell foreca
       x: {type: "time", ticks: hst.timeDay, tickFormat: d => `${hst.timeFormat("%a")(d)} ${fmt.dayMonth(d)}`, label: null},
       y: {...fmt.heightScale, grid: true, domain: [0, fmt.heightOf(Math.max((big ?? 0) + 3, Math.ceil(peak.hs / 3) * 3 + 1))]},
       marks: [
-        big != null && Plot.ruleY([big], {stroke: "#e8743b", strokeDasharray: "5 4"}),
-        big != null && Plot.text([big], {x: hours.at(-1).t, y: d => d, text: () => "big", dy: -7, textAnchor: "end", fill: "#e8743b"}),
+        // Plot takes null for no mark, not false.
+        big != null ? Plot.ruleY([big], {stroke: "#e8743b", strokeDasharray: "5 4"}) : null,
+        big != null ? Plot.text([big], {x: hours.at(-1).t, y: d => d, text: () => "big", dy: -7, textAnchor: "end", fill: "#e8743b"}) : null,
         Plot.ruleX(pulses, {x: "t", stroke: "#e8743b", strokeOpacity: 0.5}),
         Plot.text(pulses, {x: "t", y: 0, text: p => `${Math.round(p.tp)} s pulse`, dy: -6, dx: 4, textAnchor: "start", fill: "#e8743b"}),
         Plot.lineY(hours, {x: "t", y: "hs", stroke: "var(--theme-foreground-focus)", strokeWidth: 2.5, curve: "basis"}),
