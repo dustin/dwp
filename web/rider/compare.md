@@ -16,11 +16,10 @@ toc: true
 </style>
 
 ```js
-import {renderRun} from "./components/map.js";
+import {runViewer} from "./components/run-viewer.js";
 import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
 import {compareColorizers, FOIL_THRESHOLD_KPH} from "./components/color.js";
-import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";
 import * as fmt from "./components/formatters.js";
 import * as wa from "./components/whos-ahead.js";
 import * as tl from "./components/timeline.js";
@@ -119,7 +118,10 @@ const fastestSegments = [
   fastestKm(runCsv2),
 ];
 
-const callouts = [[runMeta1, runCsv1], [runMeta2, runCsv2]].flatMap(([m,c,i]) => findCallouts(m, c, fastestSegments));
+// Each run's own callouts, tagged with which run they're on so the map
+// rings them in its color.
+const callouts = [[runMeta1, runCsv1], [runMeta2, runCsv2]].flatMap(([m, c], i) =>
+  findCallouts(m, c, [fastestSegments[i]]).map(o => ({...o, run: i})));
 // Both runs' start and finish lines, each once (dwp #143, #145).
 const beachLines = await fetchBeachLines();
 const courseLines = courseLinesForRuns(beachLines, [runMeta1, runMeta2]);
@@ -129,41 +131,18 @@ const sameCourse = runMeta1.course_sec != null && runMeta2.course_sec != null &&
 const [wind1, wind2] = await windFetches;
 const [swell1, swell2] = await swellFetches;
 
-function aRose(d3, svg, width, height, wind, idx, colors, off) {
-  const scale = windRoseScale(width);
-  const { centerX, centerY } = windRoseOrigin(16, 130, off, scale);
-  const inset = addWindRose(d3, svg, wind, {
-    x: centerX,
-    y: centerY,
-    title: `Wind Speed ${idx} (${fmt.windLabel})`,
-    scheme: [0, 15, 20, 25, 30].map(colors),
-    scale
-  });
-  return {
-    updateOnZoom: null,
-    update: () => {
-      inset.update({ x: centerX, y: centerY });
-    }
-  };
-}
 ```
 
-<div class="card">${resize(width => renderRun(width, [runTrack1, runTrack2], callouts, {
-  colorizers: colorizers,
-  additionalMarks: ({ d3, svg, width, height }) => {
-    // Riders out together had the same wind, so one rose does.
-    if (together) {
-      const scale = windRoseScale(width);
-      const { centerX, centerY } = windRoseOrigin(16, 130, 0, scale);
-      addWindRose(d3, svg, wind1, {x: centerX, y: centerY, title: "Wind (avg)", scheme: WIND_SPEED_COLORS, scale});
-      return;
-    }
-    aRose(d3, svg, width, height, wind1, 1, colorizers[0], 0);
-    aRose(d3, svg, width, height, wind2, 2, colorizers[1], 300)
-  },
-  fastestSegments: fastestSegments,
+<div class="card">${runViewer([runMeta1, runMeta2], [runTrack1, runTrack2].map(t => t.filter(d => d.lat != null && d.lon != null)), {
+  inline: true,
+  expandHref: `comparetrack.html?id1=${runMeta1.id}&id2=${runMeta2.id}`,
+  colorizers,
+  callouts,
+  fastestSegments,
+  // Riders out together had the same wind, so one rose does.
+  winds: together ? [wind1] : [wind1, wind2],
   courseLines,
-}))}</div>
+})}</div>
 
 ## At a Glance
 

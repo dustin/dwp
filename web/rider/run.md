@@ -5,7 +5,7 @@ toc: true
 ---
 
 ```js
-import {renderRun, createBuoySwellMarker} from "./components/map.js";
+import {runViewer} from "./components/run-viewer.js";
 import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
 import {findWaves, MIN_SEC as WAVE_MIN_SEC} from "./components/waves.js";
@@ -17,7 +17,6 @@ import {lazy, lazyResize} from "./components/lazy.js";
 import {LIVE_BUOYS, REGION_BUOYS} from "./components/buoy-map.js";
 import {FOIL_THRESHOLD_KPH} from "./components/color.js";
 import {zonesCard, zonesChart, zoneBounds, workoutBounds} from "./components/hr-zones.js";
-import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";
 import {summarizeSwellPartition, formatPrimaryLine, formatComponentLine, formatIndividualSwells as formatSwells, representativeSwellReading, primarySwell, PAUWELA_BUOY} from "./components/swell.js";
 import {renderSpectrumHistogram, readingNear} from "./components/spectrum.js";
 import {partitionReading, spectralPartitions} from "./components/spectral-partitions.js";
@@ -28,7 +27,7 @@ import {foilingSpeed} from "./components/speeds.js";
 import {runRelevance} from "./components/relevance.js";
 import {courses, courseOf, courseHref, standing, clock as courseClock, diff as courseDiff} from "./components/courses.js";
 import {currentSummary, currentTile, currentChart} from "./components/current.js";
-import {fetchMeta, fetchActivities, fetchRiders, riderNamer, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport, fetchBeachLines, courseLinesFor, fetchRunJson, gearPhrase, fetchRunCurrent} from "./components/data.js";
+import {fetchMeta, fetchActivities, fetchRiders, riderNamer, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport, fetchBeachLines, courseLinesFor, fetchRunJson, gearPhrase, fetchRunCurrent, fetchRunCurrentGrid} from "./components/data.js";
 
 // Every run, downwind or not: any run's page opens (the lists elsewhere
 // show downwinds only).
@@ -415,44 +414,26 @@ function formatIndividualSwells(ts) {
 
 <div>${synthSummary ? html`<p style="color: var(--theme-foreground-muted)"><b>Part of this track is synthesized.</b> The recording stopped at ${fmt.time(synthSummary.from)}; the gray dashed line is a guess at the rest, from a similar run fitted to where and when the run ended. Distance and total time include its ${fmt.distanceKm(synthSummary.km, 2)} and ${fmt.seconds(synthSummary.sec)}; speeds, heart rate and foiling stats only use the recorded part.</p>` : ""}</div>
 
-<div class="card run-map-card"><div class="run-map-slot">${resize(width => renderRun(width, [runTrack], callouts, {
-  // The wind at the hovered point (dwp #115).
-  winds: [wind],
-  additionalMarks: ({ d3, svg, width, height }) => {
-    const scale = windRoseScale(width);
-    const { size, centerX, centerY } = windRoseOrigin(16, 130, 0, scale);
-    const inset = addWindRose(d3, svg, wind, {
-      x: centerX,
-      y: centerY,
-      title: "Wind (avg)",
-      scheme: WIND_SPEED_COLORS,
-      scale
-    });
-    let buoyMarker = null;
-    if (swell.length > 0 && (runMeta.region === 'Maui North Shore')) {
-      const reading = representativeSwellReading(swell, runMeta);
-      const summary = summarizeSwellPartition(reading.values);
-      if (reading) {
-        buoyMarker = createBuoySwellMarker(d3, svg, {
-          lon: PAUWELA_BUOY.lon,
-          lat: PAUWELA_BUOY.lat,
-          summary: summary,
-          tooltipText: `${fmt.time(reading.ts)}:\n${formatIndividualSwells(reading.ts)}`,
-        });
-      }
-    }
-    return {
-      updateOnZoom: ({ transform, width, height }) => {
-        buoyMarker?.update({ transform, width, height });
-      },
-      update: () => {
-        inset.update({ x: centerX, y: centerY });
-      }
-    };
-  },
+<div class="card run-map-card"><div class="run-map-slot">${runTrack.some(d => d.lat != null && d.lon != null) ? runViewer([runMeta], [runTrack.filter(d => d.lat != null && d.lon != null)], {
+  inline: true,
+  expandHref: `track.html?id=${runMeta.id}`,
+  callouts,
   fastestSegments: [fastestSegment],
+  winds: [wind],
+  buoy: (() => {
+    if (!swell.length || runMeta.region !== "Maui North Shore") return null;
+    const reading = representativeSwellReading(swell, runMeta);
+    return reading && {
+      ...PAUWELA_BUOY,
+      summary: summarizeSwellPartition(reading.values),
+      text: `🌊 Pauwela buoy, ${fmt.time(reading.ts)}:\n${formatIndividualSwells(reading.ts)}`,
+    };
+  })(),
   courseLines,
-}))}</div></div>
+  // The current model covers Kīhei and the north shore (dwp #257).
+  current: runMeta.region === "Kihei" || runMeta.region === "Maui North Shore"
+    ? {minutes: () => fetchRunCurrent(runMeta), grid: () => fetchRunCurrentGrid(runMeta)} : null,
+}) : ""}</div></div>
 
 ```js
 // The Pins editor (dwp #192) opens here, under the map it puts the pins on.
@@ -494,7 +475,7 @@ const pinsSaved = pins => { savedPins.value = pins; };
 .dwp-edit-buttons .dwp-edit-primary { background: var(--theme-foreground-focus); border-color: var(--theme-foreground-focus); color: #fff; }
 .dwp-edit-buttons .dwp-edit-quiet { color: var(--theme-foreground-muted); }
 /* Hold the map's space while the track loads, so the page doesn't jump when
-   it appears. Mirrors mapHeight() in components/map.js. */
+   it appears. Mirrors mapHeight() in components/run-viewer.js. */
 .run-map-card { container-type: inline-size; }
 .dwp-download { display: inline-block; position: relative; }
 .dwp-download summary { list-style: none; cursor: pointer; color: var(--theme-foreground-muted); padding: 0 0.2em; }

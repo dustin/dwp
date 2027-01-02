@@ -18,7 +18,7 @@ const gated = await riderGate();
 import * as fmt from "./components/formatters.js";
 import {fetchMeta, fetchActivities, riderFile, fetchRun, fetchBeachLines, courseLinesFor} from "./components/data.js";
 import {courses, courseName, courseGraph, standing, median, clock, diff} from "./components/courses.js";
-import {renderRun} from "./components/map.js";
+import {runViewer} from "./components/run-viewer.js";
 import {scopeRuns} from "./components/scope.js";
 import {scopePicker, keepScopeInUrl} from "./components/scope-picker.js";
 
@@ -60,7 +60,7 @@ const bestTrack = course ? fetchRun(bestRun).catch(() => null) : null;
 <div class="grid grid-cols-2 course-row">${course ? [
   html`<div class="card"><h2>Times</h2>${resize(width => courseGraph(Plot, [{name: "", course, href: runHref}], {width, height: 300, date: fmt.date}))}
     <div class="sub">Each dot is a run; point at one to see it, click to open it. Lower is faster. Line: median of the last 15 runs. Slower than the axis top sits on its edge (▲). Orange: the best.</div></div>`,
-  html`<div class="card"><h2>Start and finish lines</h2>${bestTrack ? resize(width => renderRun(width, [bestTrack], [], {courseLines: lines})) : ""}
+  html`<div class="card"><h2>Start and finish lines</h2>${bestTrack?.some(d => d.lat != null) ? runViewer([bestRun], [bestTrack.filter(d => d.lat != null && d.lon != null)], {inline: true, courseLines: lines}) : ""}
     <div class="sub">With the best run's track.</div></div>`,
 ] : ""}</div>
 

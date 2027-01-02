@@ -522,7 +522,7 @@ function pinMarker(selected, icon) {
 // anywhere, its time set apart.
 // on.save(edits, pins): [{field, from, to}] for the pins changed, and every
 // pin as the panel has it now; on.cancel().
-// host: the run page's own map (map.js renderRun's, with the track on it),
+// host: the run page's own map (run-viewer.js's, with the track on it),
 // to put the pins on instead of a map of the panel's own; its other
 // annotations are hidden while the panel is open.
 export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
