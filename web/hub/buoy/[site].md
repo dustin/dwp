@@ -175,6 +175,13 @@ ${viewTime ? `The ${lookbackHours} hours before ${shortStamp(viewTime)}` : `The 
 <div class="muted" style="font-size: 0.85em;">Surfline-style kJ: height² × period², so long-period swell counts for a lot more. The line is the total; the bars split it by swell, colored by direction.</div>
 </div>
 
+```js
+// The wave model's forecast at the buoy; nothing when there's none.
+import {fetchSwellForecast, swellForecastCard} from "../components/swell-forecast.js";
+const swellFc = await fetchSwellForecast(new Date(), {site: buoy.site});
+if (swellFc) display(html`<h2 id="forecast">Forecast</h2><div class="grid grid-cols-1">${swellForecastCard(swellFc, {resize, title: "Swell forecast"})}</div>`);
+```
+
 ## Compare
 
 Compare ${viewTime ? "the view time" : "the latest readings"} with another time.

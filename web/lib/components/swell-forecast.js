@@ -3,7 +3,8 @@
 // next ~6 days, hourly, off Pauwela, and headsUp (null, or {from, to,
 // through, peak, pulses, text, short}) when something is `big` ft or more.
 // Heights are open-water significant height in ft, periods s, directions
-// degrees from.
+// degrees from. Each other buoy's forecast is in live/swell-buoys.json
+// ({updated, buoys: {site: {point, model, hours}}}): no heads-up, no "big".
 
 import * as d3 from 'npm:d3';
 import * as Plot from 'npm:@observablehq/plot';
@@ -18,9 +19,12 @@ const STALE = 2 * 86400e3;
 
 // The forecast from now on, or null when it's missing, unreadable, stale or
 // doesn't come within a few seconds: no heads-up and no forecast card.
-export async function fetchSwellForecast(now = new Date()) {
+// site: a buoy's forecast instead (Pauwela's is the north shore's).
+export async function fetchSwellForecast(now = new Date(), {site} = {}) {
   try {
-    const doc = await fetchJSON(`https://${DATAHOST}/live/swell.json`, {cache: 'no-cache', timeout: LIVE_MS});
+    const buoy = site && site !== 'pauwela';
+    let doc = await fetchJSON(`https://${DATAHOST}/live/${buoy ? 'swell-buoys' : 'swell'}.json`, {cache: 'no-cache', timeout: LIVE_MS});
+    if (buoy) doc = {...doc.buoys[site], updated: doc.updated, big: null, headsUp: null};
     const updated = new Date(doc.updated);
     if (now - updated > STALE) return null;
     const hours = doc.hours.map(h => ({...h, t: new Date(h.t)})).filter(h => h.t >= +now - 3600e3);
@@ -73,23 +77,27 @@ function byDay(hours) {
 
 const dirName = d => ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"][Math.round(d / 22.5) % 16];
 
-// The chart and the day table.
-export function swellForecastCard(fc, {resize}) {
-  if (!fc) return html`<div class="card"><h2>North shore swell forecast</h2><div class="muted">No current forecast.</div></div>`;
-  const {hours, big} = fc;
+// The chart and the day table. big (ft) is null for the buoys away from the
+// north shore: no dashed line, no highlighted days.
+export function swellForecastCard(fc, {resize, title = "North shore swell forecast"}) {
+  if (!fc) return html`<div class="card"><h2>${title}</h2><div class="muted">No current forecast.</div></div>`;
+  const {hours} = fc;
+  const big = fc.big ?? null;
+  const place = fc.point?.name ?? "off Pauwela";
+  const model = fc.model ?? "PacIOOS WaveWatch III Hawaiʻi";
   const peak = d3.greatest(hours, h => h.hs);
   const labels = hours.filter(h => hst.timeHour.count(hst.timeDay.floor(h.t), h.t) % 12 === 0);
   const pulses = (fc.headsUp?.pulses ?? []).map(p => ({...p, t: new Date(p.t)}));
   const days = byDay(hours);
   return html`${STYLE}<div class="card">
-    <h2>North shore swell forecast <span class="muted" style="font-weight: normal">next ${Math.round((hours.at(-1).t - hours[0].t) / 86400e3)} days</span></h2>
+    <h2>${title} <span class="muted" style="font-weight: normal">next ${Math.round((hours.at(-1).t - hours[0].t) / 86400e3)} days</span></h2>
     ${resize(width => Plot.plot({
       width, height: 220, marginLeft: 36, marginRight: 12, marginBottom: 24,
       x: {type: "time", ticks: hst.timeDay, tickFormat: d => `${hst.timeFormat("%a")(d)} ${fmt.dayMonth(d)}`, label: null},
-      y: {...fmt.heightScale, grid: true, domain: [0, fmt.heightOf(Math.max(big + 3, Math.ceil(peak.hs / 3) * 3 + 1))]},
+      y: {...fmt.heightScale, grid: true, domain: [0, fmt.heightOf(Math.max((big ?? 0) + 3, Math.ceil(peak.hs / 3) * 3 + 1))]},
       marks: [
-        Plot.ruleY([big], {stroke: "#e8743b", strokeDasharray: "5 4"}),
-        Plot.text([big], {x: hours.at(-1).t, y: d => d, text: () => "big", dy: -7, textAnchor: "end", fill: "#e8743b"}),
+        big != null && Plot.ruleY([big], {stroke: "#e8743b", strokeDasharray: "5 4"}),
+        big != null && Plot.text([big], {x: hours.at(-1).t, y: d => d, text: () => "big", dy: -7, textAnchor: "end", fill: "#e8743b"}),
         Plot.ruleX(pulses, {x: "t", stroke: "#e8743b", strokeOpacity: 0.5}),
         Plot.text(pulses, {x: "t", y: 0, text: p => `${Math.round(p.tp)} s pulse`, dy: -6, dx: 4, textAnchor: "start", fill: "#e8743b"}),
         Plot.lineY(hours, {x: "t", y: "hs", stroke: "var(--theme-foreground-focus)", strokeWidth: 2.5, curve: "basis"}),
@@ -102,10 +110,10 @@ export function swellForecastCard(fc, {resize}) {
     }))}
     <table class="swell-days">
       <tr><th></th>${days.map(d => html`<th>${hst.timeFormat("%a")(d.day)}<br>${fmt.dayMonth(d.day)}</th>`)}</tr>
-      <tr><th class="rowhead">Height</th>${days.map(d => html`<td class=${d.hs >= big ? "sbig" : ""}>${Math.round(fmt.heightOf(d.hs))} ${fmt.heightLabel}</td>`)}</tr>
+      <tr><th class="rowhead">Height</th>${days.map(d => html`<td class=${big != null && d.hs >= big ? "sbig" : ""}>${Math.round(fmt.heightOf(d.hs))} ${fmt.heightLabel}</td>`)}</tr>
       <tr><th class="rowhead">Period</th>${days.map(d => html`<td>${Math.round(d.tp)} s</td>`)}</tr>
       <tr><th class="rowhead">From</th>${days.map(d => html`<td><span class="arr" style="transform: rotate(${d.dp + 180}deg)">↑</span> ${Math.round(d.dp)}°</td>`)}</tr>
     </table>
-    <div class="muted" style="font-size: 0.85em; margin-top: 0.4rem">Open-water significant height off Pauwela from the PacIOOS Hawaiʻi wave model, fetched ${fmt.minuteStamp(fc.updated)}. Periods labeled every 12 hours. The table is each day's biggest hour between 06:00 and 18:00. Dashed line: ${Math.round(fmt.heightOf(big))} ${fmt.heightLabel}, "big".</div>
+    <div class="muted" style="font-size: 0.85em; margin-top: 0.4rem">Open-water significant height ${place} from the ${model.replace("WaveWatch III ", "")} wave model, fetched ${fmt.minuteStamp(fc.updated)}. Periods labeled every 12 hours. The table is each day's biggest hour between 06:00 and 18:00.${big != null ? ` Dashed line: ${Math.round(fmt.heightOf(big))} ${fmt.heightLabel}, "big".` : ""}</div>
   </div>`;
 }
