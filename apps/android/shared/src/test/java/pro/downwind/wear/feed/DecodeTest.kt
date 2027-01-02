@@ -100,7 +100,7 @@ class DecodeTest {
         assertNull(fc.big)
         assertNull(fc.headsUp)
         assertEquals(7, fc.days.size)
-        assertEquals(9.6, fc.days.first().hs)
+        assertEquals(9.6, fc.days.first().hs, 0.0)
     }
 
     @Test
