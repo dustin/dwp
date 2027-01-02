@@ -61,6 +61,8 @@ enum class MapLayer(val title: String, val defaultOn: Boolean) {
     WIND("Wind", true),
     BUOY("Buoy swell", false),
     TRIMMED("Trimmed parts", true),
+    /** Ocean current arrows along the track (dwp #257); off until turned on. */
+    CURRENT("Current", false),
 }
 
 /** The layers as set now, kept between runs. */

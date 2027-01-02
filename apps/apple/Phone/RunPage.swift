@@ -176,7 +176,22 @@ struct RunPageView: View {
                          scrub: $scrub, onTrimSent: { trimSent = Date() },
                          together: (store.together[run.id] ?? []).filter { o in
                              OtherRiders.shared.rider(o.rider).map { $0.together } ?? true
-                         })
+                         },
+                         loadCurrent: currentLoader(run))
+        }
+    }
+
+    /// The current model covers Kīhei and the north shore (dwp #257): there,
+    /// the full-screen map's Current layer loads the run's current minutes.
+    private func currentLoader(_ run: RunSummary) -> (() async -> [RunCurrent.Minute])? {
+        guard run.region == "Kihei" || run.region == "Maui North Shore",
+              let rider = store.rider ?? linkedRider else { return nil }
+        let files = store.files, path = SiteFiles.Path.current(rider, id)
+        return {
+            await Task.detached(priority: .userInitiated) {
+                let c = await files.refresh(path) ?? files.cached(path)
+                return c.map { RunCurrent.minutes(csv: String(decoding: $0.data, as: UTF8.self)) } ?? []
+            }.value
         }
     }
 
@@ -688,7 +703,11 @@ struct RunMap: View {
     var heads: [MapHead] = []
     /// Their whole tracks, when Tracks is on (#224).
     var otherTracks: [MapTrack] = []
+    /// The current's minutes, when the Current layer is on (dwp #257).
+    var current: [RunCurrent.Minute] = []
     private var layers = MapLayers()
+    /// The map's heading, so the current arrows keep pointing the right way when it turns.
+    @State private var heading = 0.0
     /// Full screen, where the scrub came to rest, and how far its line to
     /// land has grown (0...1): drawn once the finger stops, not while it moves.
     @State private var rested: Double?
@@ -696,8 +715,9 @@ struct RunMap: View {
 
     init(track: [TrackPoint], detail: RunDetail?, foil: Bool, scrub: Binding<Double?>, interactive: Bool,
          callouts: Bool = false, lines: [BeachLine] = [], camera: Binding<MapCameraPosition> = .constant(.automatic),
-         heads: [MapHead] = [], otherTracks: [MapTrack] = []) {
+         heads: [MapHead] = [], otherTracks: [MapTrack] = [], current: [RunCurrent.Minute] = []) {
         self.courseLines = lines
+        self.current = current
         self.heads = heads
         self.otherTracks = otherTracks
         self.track = track
@@ -763,6 +783,13 @@ struct RunMap: View {
                     let km = track.filter { $0.t >= f.fromT && $0.t <= f.toT }.map(\.coordinate)
                     MapPolyline(coordinates: km).stroke(.white, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
                 }
+                // The current, one arrow every few minutes where the rider was then.
+                ForEach(currentArrows, id: \.minute.t) { a in
+                    Annotation("", coordinate: a.at) {
+                        CurrentArrow(minute: a.minute).rotationEffect(.degrees(a.minute.towardDeg - heading))
+                    }
+                    .annotationTitles(.hidden)
+                }
                 if let first = track.first {
                     Annotation("", coordinate: first.coordinate) { Circle().fill(.red).frame(width: 8, height: 8) }
                 }
@@ -792,6 +819,7 @@ struct RunMap: View {
                 }
             }
             .mapStyle(.imagery(elevation: .flat))
+            .onMapCameraChange { ctx in heading = ctx.camera.heading }
             // On the run page a drag scrubs along the track; full screen, the map pans.
             .gesture(DragGesture(minimumDistance: 8).onChanged { g in
                 guard let c = proxy.convert(g.location, from: .local) else { return }
@@ -810,6 +838,12 @@ struct RunMap: View {
                 if Task.isCancelled { return }
             }
         }
+    }
+
+    /// Every fifth clock minute's current, as the web draws it.
+    private var currentArrows: [(minute: RunCurrent.Minute, at: CLLocationCoordinate2D)] {
+        current.filter { Int(($0.t / 60).rounded(.down)) % 5 == 0 }
+            .compactMap { c in Track.at(c.t, in: track).map { (c, $0.coordinate) } }
     }
 
     /// The track cut where it goes on or off the foil, simplified for drawing.
@@ -951,6 +985,10 @@ struct RunMapScreen: View {
     var onTrimSent: () -> Void = {}
     /// Who rode with you, for the replay.
     var together: [RodeWith] = []
+    /// The run's current minutes (dwp #257), fetched only once the Current
+    /// layer is on; nil for a run the current model doesn't cover.
+    var loadCurrent: (() async -> [RunCurrent.Minute])? = nil
+    @State private var currentMinutes: [RunCurrent.Minute] = []
     @State private var camera: MapCameraPosition = .automatic
     /// Not private: a private stored property makes the memberwise init private.
     var layers = MapLayers()
@@ -971,7 +1009,8 @@ struct RunMapScreen: View {
     var body: some View {
         let recorded = track.filter { !$0.synthetic }
         RunMap(track: track, detail: detail, foil: foil, scrub: $scrub, interactive: true, callouts: true,
-               lines: lines, camera: $camera, heads: heads, otherTracks: otherTracks)
+               lines: lines, camera: $camera, heads: heads, otherTracks: otherTracks,
+               current: showCurrent ? currentMinutes : [])
             .ignoresSafeArea()
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -992,9 +1031,12 @@ struct RunMapScreen: View {
                     HStack(alignment: .top) {
                         let showWind = layers.wind && RunText.wind(run) != nil
                         let showBuoy = layers.buoy && buoy != nil
-                        if showWind || showBuoy {
-                            WindCard(run: run, buoy: showBuoy ? buoy : nil,
-                                     now: scrub.flatMap { StationWind.at($0, in: wind) }, wind: showWind)
+                        VStack(alignment: .leading, spacing: 8) {
+                            if showWind || showBuoy {
+                                WindCard(run: run, buoy: showBuoy ? buoy : nil,
+                                         now: scrub.flatMap { StationWind.at($0, in: wind) }, wind: showWind)
+                            }
+                            if showCurrent, !currentMinutes.isEmpty { CurrentLegend() }
                         }
                         Spacer()
                         MapControls(top: ("scope", "Show the whole run", { camera = .automatic }),
@@ -1008,6 +1050,10 @@ struct RunMapScreen: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if recorded.count > 1 { replayBar(recorded) }
                     ScrubNumbers(track: track, scrub: scrub)
+                    if showCurrent, let t = scrub, let c = RunCurrent.at(t, in: currentMinutes) {
+                        Text(c.text).font(.subheadline.bold())
+                            .foregroundStyle(c.label == "slack" ? Color(white: 0.87) : CurrentArrow.fill(c.label))
+                    }
                     if recorded.count > 1 {
                         SpeedChart(points: recorded, foil: foil, scrub: $scrub, dark: true).frame(height: 56)
                     }
@@ -1019,6 +1065,10 @@ struct RunMapScreen: View {
             .statusBarHidden()
             .onAppear { if scrub == nil { scrub = recorded.first?.t } }
             .task(id: run.id) { wind = await RunWind.load(run) }
+            .task(id: showCurrent) {
+                guard showCurrent, currentMinutes.isEmpty, let loadCurrent else { return }
+                currentMinutes = await loadCurrent()
+            }
             .task(id: playing) {
                 guard playing, let end = recorded.last?.t else { return }
                 if (scrub ?? 0) >= end { scrub = recorded.first?.t }
@@ -1033,6 +1083,8 @@ struct RunMapScreen: View {
                 }
             }
     }
+
+    private var showCurrent: Bool { loadCurrent != nil && layers.current }
 
     /// The others' dots where they were at the scrub, on the time of day.
     private var heads: [MapHead] {
@@ -1117,6 +1169,7 @@ struct RunMapScreen: View {
             case .trimmed: detail?.trim?.trimmed ?? false
             case .course: !lines.isEmpty
             case .land, .nearestLand: Track.furthestFromLand(track) != nil
+            case .current: loadCurrent != nil
             }
         }
     }
@@ -1136,6 +1189,66 @@ enum RunWind {
             let c = await files.refresh(path) ?? files.cached(path)
             return c.map { StationWind.from(csv: String(decoding: $0.data, as: UTF8.self)) } ?? []
         }.value
+    }
+}
+
+/// An ocean current arrow (dwp #257), as the web's (current-map.js): pointing
+/// up (turned to the water's way by the caller), bright, outlined in black,
+/// 72 pt long at 1 kn and 29 pt when slack.
+struct CurrentArrow: View {
+    let minute: RunCurrent.Minute
+
+    static func fill(_ label: String) -> Color {
+        switch label {
+        case "with": Color(red: 0.18, green: 0.9, blue: 0.42)
+        case "against": Color(red: 1, green: 0.29, blue: 0.23)
+        default: .white
+        }
+    }
+
+    /// 0.4 at 0 kn, 1 at 1 kn, 1.5 at 2 kn and over.
+    private var scale: Double {
+        let k = minute.speedKn
+        return k <= 1 ? 0.4 + 0.6 * k : min(1.5, 1 + 0.5 * (k - 1))
+    }
+
+    var body: some View {
+        let shape = ArrowShape()
+        shape.fill(Self.fill(minute.label))
+            .overlay(shape.stroke(.black, style: StrokeStyle(lineWidth: 2.5, lineJoin: .round)))
+            .frame(width: 30 * scale, height: 72 * scale)
+            .accessibilityLabel(minute.text)
+    }
+
+    /// In a 30 × 72 box: the head's tip at the top.
+    struct ArrowShape: Shape {
+        func path(in r: CGRect) -> Path {
+            let sx = r.width / 30, sy = r.height / 72
+            func p(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: r.minX + x * sx, y: r.minY + y * sy) }
+            var path = Path()
+            path.move(to: p(15, 3))
+            [p(27, 26), p(20, 22), p(20, 69), p(10, 69), p(10, 22), p(3, 26)].forEach { path.addLine(to: $0) }
+            path.closeSubpath()
+            return path
+        }
+    }
+}
+
+/// What the current arrows mean, under the wind card.
+private struct CurrentLegend: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Current: arrows point the way the water moved; longer is faster").fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                ForEach([("with", "with you"), ("against", "against"), ("slack", "across/slack")], id: \.0) { k, t in
+                    Label(t, systemImage: "arrowtriangle.up.fill").foregroundStyle(CurrentArrow.fill(k))
+                }
+            }
+        }
+        .font(.caption)
+        .frame(maxWidth: 230, alignment: .leading)
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.6)))
     }
 }
 

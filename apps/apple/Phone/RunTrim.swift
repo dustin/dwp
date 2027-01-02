@@ -10,7 +10,7 @@ import SwiftUI
 
 /// What's drawn over a run's track, kept between runs.
 enum MapLayer: String, CaseIterable, Identifiable {
-    case callouts, fastest, course, land, nearestLand, wind, buoy, trimmed
+    case callouts, fastest, course, land, nearestLand, wind, buoy, trimmed, current
 
     var id: String { rawValue }
     var key: String { "runMap.layer.\(rawValue)" }
@@ -25,13 +25,14 @@ enum MapLayer: String, CaseIterable, Identifiable {
         case .wind: "Wind"
         case .buoy: "Buoy swell"
         case .trimmed: "Trimmed parts"
+        case .current: "Current"
         }
     }
 
     var defaultOn: Bool {
         switch self {
         case .callouts, .fastest, .course, .land, .wind, .trimmed: true
-        case .nearestLand, .buoy: false
+        case .nearestLand, .buoy, .current: false
         }
     }
 }
@@ -46,6 +47,8 @@ struct MapLayers: DynamicProperty {
     @AppStorage(MapLayer.wind.key) var wind = MapLayer.wind.defaultOn
     @AppStorage(MapLayer.buoy.key) var buoy = MapLayer.buoy.defaultOn
     @AppStorage(MapLayer.trimmed.key) var trimmed = MapLayer.trimmed.defaultOn
+    /// Ocean current arrows along the track (dwp #257).
+    @AppStorage(MapLayer.current.key) var current = MapLayer.current.defaultOn
 
     func binding(_ l: MapLayer) -> Binding<Bool> {
         switch l {
@@ -57,6 +60,7 @@ struct MapLayers: DynamicProperty {
         case .wind: $wind
         case .buoy: $buoy
         case .trimmed: $trimmed
+        case .current: $current
         }
     }
 }

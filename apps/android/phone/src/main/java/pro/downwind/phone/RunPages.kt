@@ -423,6 +423,22 @@ private fun rememberRunCurrent(rider: String?, id: String): RunCurrent? {
     return current
 }
 
+/** A run's current minutes with direction (dwp #257), loaded only once enabled. */
+@Composable
+private fun rememberCurrentMinutes(rider: String?, id: String, enabled: Boolean): List<RunCurrent.Minute> {
+    val context = LocalContext.current
+    var minutes by remember(id) { mutableStateOf<List<RunCurrent.Minute>>(emptyList()) }
+    LaunchedEffect(rider, id, enabled) {
+        val r = rider ?: return@LaunchedEffect
+        if (!enabled || minutes.isNotEmpty()) return@LaunchedEffect
+        val f = RiderRuns.files(context)
+        val path = SiteFiles.current(r, id)
+        withContext(Dispatchers.Default) { f.cached(path)?.let { RunCurrent.minutesFromCsv(it.text) } }?.let { minutes = it }
+        f.refresh(path)?.let { c -> minutes = withContext(Dispatchers.Default) { RunCurrent.minutesFromCsv(c.text) } }
+    }
+    return minutes
+}
+
 /** A run's wind station readings for its day, cached like the run's files (empty where there's no station). */
 @Composable
 private fun rememberWind(run: RunSummary): List<WindReading> {
@@ -848,6 +864,34 @@ private val SPEED_BANDS = listOf("#FFFF00", "#CCFF00", "#99FF00", "#66FF00", "#3
 private const val FOIL_THRESHOLD_KPH = 11.0
 private const val LAND = "#FF6B6B"
 
+// The full-screen map's current arrows (dwp #257), as on the web's
+// (current-map.js): bright, outlined in black, green with the rider, red
+// against, white across or slack; 1 kn is 72 dp long, slack ones 29 dp.
+private val CURRENT_FILL = mapOf("with" to "#2EE66B", "against" to "#FF4B3A", "slack" to "#FFFFFF")
+private const val CURRENT_EVERY_MIN = 5
+
+/** An arrow pointing up (north), 30 × 72 dp. */
+private fun currentArrowBitmap(fill: String, density: Float): android.graphics.Bitmap {
+    val w = 30 * density
+    val h = 72 * density
+    val r = density
+    val b = android.graphics.Bitmap.createBitmap(w.toInt(), h.toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(b)
+    val x = w / 2
+    val path = android.graphics.Path().apply {
+        moveTo(x, 3 * r); lineTo(w - 3 * r, 26 * r); lineTo(x + 5 * r, 22 * r); lineTo(x + 5 * r, h - 3 * r)
+        lineTo(x - 5 * r, h - 3 * r); lineTo(x - 5 * r, 22 * r); lineTo(3 * r, 26 * r); close()
+    }
+    c.drawPath(path, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE; strokeWidth = 5 * r; strokeJoin = android.graphics.Paint.Join.ROUND
+        color = android.graphics.Color.BLACK
+    })
+    c.drawPath(path, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL; color = android.graphics.Color.parseColor(fill)
+    })
+    return b
+}
+
 /** A small red pill with text, for a map label (the style has no fonts). */
 private fun labelBitmap(text: String, density: Float): android.graphics.Bitmap {
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -956,12 +1000,14 @@ private fun RunTrackMap(
     heads: List<Pair<String, TrackPoint>> = emptyList(),
     /** Their whole tracks, when Tracks is on (#224): color and points. */
     otherTracks: List<Pair<String, List<TrackPoint>>> = emptyList(),
+    /** The current's minutes, when the Current layer is on (dwp #257). */
+    current: List<RunCurrent.Minute> = emptyList(),
 ) {
     val context = LocalContext.current
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     Box(modifier) {
         SatelliteMap(Modifier.fillMaxSize(), gestures = interactive) { m, style ->
-            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-scrub", "land-label", "ends", "scrub", "callouts", "others", "heads")) {
+            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-scrub", "land-label", "ends", "scrub", "callouts", "others", "heads", "current")) {
                 style.addSource(GeoJsonSource(id, collection(emptyList())))
             }
             // What the trim cut off, faint, from the start and finish dots out.
@@ -978,6 +1024,14 @@ private fun RunTrackMap(
             style.addLayer(LineLayer("track-line", "track").withProperties(
                 PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineWidth(3f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
+            // The current's arrows, each turned the way the water moved.
+            CURRENT_FILL.forEach { (k, fill) -> style.addImage("current-$k", currentArrowBitmap(fill, context.resources.displayMetrics.density)) }
+            style.addLayer(SymbolLayer("current-arrow", "current").withProperties(
+                PropertyFactory.iconImage(Expression.get("icon")), PropertyFactory.iconRotate(Expression.get("deg")),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                PropertyFactory.iconSize(Expression.interpolate(Expression.linear(), Expression.get("kn"),
+                    Expression.stop(0, 0.4f), Expression.stop(1, 1f), Expression.stop(2, 1.5f))),
+                PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true)))
             style.addLayer(LineLayer("fastest-line", "fastest").withProperties(
                 PropertyFactory.lineColor("#FFFFFF"), PropertyFactory.lineWidth(2f), PropertyFactory.lineDasharray(arrayOf(2.5f, 2f))))
             // The furthest point from land: a dashed line to the land and its distance.
@@ -1076,6 +1130,20 @@ private fun RunTrackMap(
             runCatching { m.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), pad)) }
         }
     }
+    // One arrow every few minutes, where the rider was that minute.
+    LaunchedEffect(map, track, current) {
+        val style = map?.style ?: return@LaunchedEffect
+        val arrows = current.filter { kotlin.math.floor(it.t / 60).toLong() % CURRENT_EVERY_MIN == 0L }.mapNotNull { c ->
+            Track.at(c.t, track)?.let { p ->
+                buildJsonObject {
+                    put("type", "Feature")
+                    putJsonObject("properties") { put("icon", "current-${c.label}"); put("deg", c.towardDeg); put("kn", c.speedKn) }
+                    put("geometry", point(p.lat, p.lon))
+                }
+            }
+        }
+        (style.getSource("current") as? GeoJsonSource)?.setGeoJson(collection(arrows))
+    }
     LaunchedEffect(map, otherTracks) {
         val style = map?.style ?: return@LaunchedEffect
         (style.getSource("others") as? GeoJsonSource)?.setGeoJson(
@@ -1138,6 +1206,11 @@ fun RunMapScreen(id: String, back: () -> Unit) {
     var recenter by remember { mutableStateOf(0) }
     val buoy = st.buoys[run.id]
     val stationWind = rememberWind(run)
+    // The current model covers Kīhei and the north shore (dwp #257); its
+    // minutes load only once the Current layer is on.
+    val hasCurrent = run.region == "Kihei" || run.region == "Maui North Shore"
+    val showCurrent = hasCurrent && layerOn(MapLayer.CURRENT)
+    val currentMinutes = rememberCurrentMinutes(st.rider, id, showCurrent)
     LaunchedEffect(recorded) { if (scrub == null) scrub = recorded.firstOrNull()?.t }
     // Run replay (#110): playing at speed× from the scrub, with the riders
     // switched on playing on the same clock.
@@ -1192,7 +1265,8 @@ fun RunMapScreen(id: String, back: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         val lines = BeachLines.forRun(st.lines, run)
         RunTrackMap(track, detail, foil, scrub, interactive = true, onScrub = { scrub = it }, callouts = true,
-            recenter = recenter, lines = lines, modifier = Modifier.fillMaxSize(), heads = heads, otherTracks = otherTracks)
+            recenter = recenter, lines = lines, modifier = Modifier.fillMaxSize(), heads = heads, otherTracks = otherTracks,
+            current = if (showCurrent) currentMinutes else emptyList())
         Column(Modifier.align(Alignment.TopStart).fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -1215,10 +1289,12 @@ fun RunMapScreen(id: String, back: () -> Unit) {
                     MapLayer.TRIMMED -> detail?.trim?.trimmed == true
                     MapLayer.COURSE -> lines.isNotEmpty()
                     MapLayer.LAND, MapLayer.NEAREST_LAND -> Track.furthestFromLand(track) != null
+                    MapLayer.CURRENT -> hasCurrent
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-                if (showWind || showBuoy) Column(Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(8.dp)) {
+                val legend = showCurrent && currentMinutes.isNotEmpty()
+                if (showWind || showBuoy || legend) Column(Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(8.dp)) {
                     // The wind where the scrub is, interpolated between the station's readings.
                     val now = scrub?.let { StationWind.at(it, stationWind) }
                     val nowText = now?.short
@@ -1232,6 +1308,16 @@ fun RunMapScreen(id: String, back: () -> Unit) {
                     if (showBuoy) buoy?.let {
                         Text(String.format(Locale.US, "Pauwela %s %.0f s %s %s", Units.current.height(it.heightFt), it.periodSec,
                             Compass.name(it.direction.roundToInt()), Compass.downwindArrow(it.direction.roundToInt())), fontSize = 12.sp)
+                    }
+                    // What the current arrows mean.
+                    if (legend) {
+                        Text("Current: arrows point the way the water moved; longer is faster",
+                            fontSize = 12.sp, modifier = Modifier.widthIn(max = 220.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("with" to "with you", "against" to "against", "slack" to "across/slack").forEach { (k, t) ->
+                                Text("▲ $t", fontSize = 12.sp, color = Color(android.graphics.Color.parseColor(CURRENT_FILL.getValue(k))))
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.weight(1f))
@@ -1277,6 +1363,10 @@ fun RunMapScreen(id: String, back: () -> Unit) {
                 Big(p?.let { Units.fixed(u.distanceOf(it.distance), 2) } ?: "—", u.distanceLabel)
             }
             p?.distanceToLand?.let { Text("${RunText.km(it)} from land", color = Secondary, fontSize = 12.sp) }
+            if (showCurrent) p?.let { RunCurrent.at(it.t, currentMinutes) }?.let { c ->
+                Text(c.text, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    color = Color(android.graphics.Color.parseColor(if (c.label == "slack") "#DDDDDD" else CURRENT_FILL.getValue(c.label))))
+            }
             if (recorded.size > 1) {
                 SpeedStrip(recorded, scrub, { scrub = it }, Modifier.fillMaxWidth().height(56.dp).padding(top = 4.dp),
                     lineColor = Color(0xFF9BE15D))
