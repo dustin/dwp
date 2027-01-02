@@ -56,6 +56,50 @@ struct SwellHeadsUpSheet: View {
     }
 }
 
+/// The watch buoy page's forecast: a bar per day (each day's biggest
+/// daylight hour, the biggest in orange), then the first few days as rows.
+struct SwellForecastBrief: View {
+    let swell: SwellForecast
+    let now: Date
+    var rows = 3
+
+    var body: some View {
+        let days = swell.days
+        let top = days.map(\.hs).max() ?? 0
+        Text("Forecast").font(.headline)
+        if top > 0 {
+            HStack(alignment: .bottom, spacing: 3) {
+                ForEach(days) { d in
+                    VStack(spacing: 1) {
+                        Text("\(Int(Units.current.heightOf(d.hs).rounded()))").font(.system(size: 10)).foregroundStyle(.secondary)
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(d.hs == top ? headsUpColor : Color(red: 0.43, green: 0.66, blue: 1))
+                            .frame(height: max(2, 40 * d.hs / top))
+                        Text(String(FeedTime.weekday(d.day, now: .distantPast).prefix(1))).font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: 70, alignment: .bottom)
+        }
+        if let peak = days.max(by: { $0.hs < $1.hs }) {
+            Text("Biggest daylight hour each day · peak \(FeedTime.weekday(peak.day, now: now)) \(Units.current.heightWhole(peak.hs)) @ \(Int(peak.tp.rounded())) s")
+                .font(.system(size: 10)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        ForEach(days.prefix(rows)) { d in
+            HStack(spacing: 4) {
+                Text(FeedTime.weekday(d.day, now: now)).frame(width: 32, alignment: .leading)
+                Text(Units.current.heightWhole(d.hs)).fontWeight(.semibold)
+                Text("@ \(Int(d.tp.rounded())) s").foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text("\(Compass.downwindArrow(Int(d.dp))) \(Int(d.dp))°").foregroundStyle(.secondary)
+            }
+            .font(.footnote.monospacedDigit())
+        }
+    }
+}
+
 struct SwellForecastSection: View {
     let swell: SwellForecast
     let now: Date

@@ -261,6 +261,7 @@ struct BuoyPage: View {
         if b.isOffline(now: now) {
             Text(b.stamp.map { "Offline since \(Freshness.ago($0, now: now))" } ?? "Offline")
                 .foregroundStyle(WindClass.nogo.color)
+            watchForecast(b, now: now)
         } else {
             HStack(spacing: 6) {
                 DirDot(dir: b.dir, size: 12)
@@ -273,6 +274,7 @@ struct BuoyPage: View {
             }
             .font(.footnote)
             TrendLine(buoy: b).font(.footnote.weight(.semibold))
+            watchForecast(b, now: now)
             if let s = b.spectrum {
                 Divider()
                 Text("Spectrum").font(.headline)
@@ -329,6 +331,17 @@ struct BuoyPage: View {
         }
         if let url = URL(string: "https://downwind.pro/buoy/\(b.site).html") {
             Link("Full page on downwind.pro", destination: url).font(.footnote).padding(.top, 8)
+        }
+        #endif
+    }
+
+    /// The watch's forecast, under the reading (the phone's full section is further down).
+    @ViewBuilder
+    private func watchForecast(_ b: Buoy, now: Date) -> some View {
+        #if os(watchOS)
+        if let f = b.forecast, !f.days.isEmpty {
+            Divider()
+            SwellForecastBrief(swell: f, now: now)
         }
         #endif
     }

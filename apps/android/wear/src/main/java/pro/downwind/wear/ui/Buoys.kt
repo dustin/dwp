@@ -39,12 +39,14 @@ import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Freshness
 import pro.downwind.wear.feed.Spectrum
 import pro.downwind.wear.feed.Spot
+import pro.downwind.wear.feed.SwellForecast
 import pro.downwind.wear.feed.SwellTrend
 import pro.downwind.wear.feed.kn
 import pro.downwind.wear.feed.knGust
 import pro.downwind.wear.feed.one
 import java.time.Instant
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.DisposableEffect
@@ -245,6 +247,43 @@ fun BuoysScreen(buoys: BuoysFeed?, now: Instant, open: (String) -> Unit) = Scree
     }
 }
 
+/**
+ * The buoy's forecast under its reading: a bar per day (each day's biggest
+ * daylight hour, the biggest in orange), then the first two days as rows.
+ * Mirrors apps/apple/Shared/SwellForecastViews.swift SwellForecastBrief.
+ */
+private fun ScalingLazyListScope.forecastItems(f: SwellForecast, now: Instant) {
+    val days = f.days
+    val top = days.maxOfOrNull { it.hs } ?: return
+    if (top <= 0) return
+    item { T("Forecast", Small, bold = true) }
+    item {
+        Row(Modifier.fillMaxWidth(0.85f).height(64.dp), verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            days.forEach { d ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    T("${Units.current.heightOf(d.hs).roundToInt()}", Tiny, Secondary)
+                    Box(Modifier.fillMaxWidth().height((36 * d.hs / top).coerceAtLeast(2.0).dp)
+                        .background(if (d.hs == top) SwellPeak else SwellBar, RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)))
+                    T(FeedTime.weekday(d.day, Instant.EPOCH).take(1), Tiny, Secondary)
+                }
+            }
+        }
+    }
+    days.maxByOrNull { it.hs }?.let { p ->
+        item { T("Peak ${FeedTime.weekday(p.day, now)} ${Units.current.heightWhole(p.hs)} @ ${p.tp.roundToInt()} s", Tiny, Secondary) }
+    }
+    days.take(2).forEach { d ->
+        item {
+            T("${FeedTime.weekday(d.day, now)}  ${Units.current.heightWhole(d.hs)} @ ${d.tp.roundToInt()} s  " +
+                "${Compass.downwindArrow(d.dp.roundToInt())} ${d.dp.roundToInt()}°", Small)
+        }
+    }
+}
+
+private val SwellBar = Color(0xFF6EA8FE)
+private val SwellPeak = Color(0xFFF59E0B)
+
 /** One buoy: the dominant swell big, kJ and its trend, the spectrum, the last 24 h of kJ, its swells. */
 @Composable
 fun BuoyScreen(b: Buoy?, now: Instant) {
@@ -269,6 +308,7 @@ private fun BuoyScreen(b: Buoy?, now: Instant, heading: Double?, roseUp: Double?
     from?.let { item { BuoyFromLine(it, heading, long = false) } }
     if (b.isOffline(now)) {
         item { T(b.stamp?.let { "Offline since ${Freshness.ago(it, now)}" } ?: "Offline", Small, BadColor) }
+        b.forecast?.let { forecastItems(it, now) }
         return@Screen
     }
     item {
@@ -284,6 +324,7 @@ private fun BuoyScreen(b: Buoy?, now: Instant, heading: Double?, roseUp: Double?
             }
         }
     }
+    b.forecast?.let { forecastItems(it, now) }
     b.spectrum?.let { s ->
         item { SpectrumBars(s, Modifier.fillMaxWidth().height(70.dp), axis = true) }
         item { T("spectrum as of ${FeedTime.clock(s.stamp)}", Tiny, Secondary) }
