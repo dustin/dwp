@@ -76,6 +76,7 @@ function isOptionalDataRequest(url) {
 // reports a CORS block and a failed fetch. The tide cards already show
 // that as unavailable; it's NOAA's outage, not a site error.
 const FLAKY_THIRD_PARTY = /^https:\/\/api\.tidesandcurrents\.noaa\.gov\//;
+const KEYLESS_MAPBOX = /^https:\/\/api\.mapbox\.com\/.*[?&]access_token=(&|$)/;
 
 function isFlakyThirdPartyNoise(text) {
   return /https:\/\/api\.tidesandcurrents\.noaa\.gov\//.test(text) &&
@@ -137,6 +138,12 @@ function attachErrorListeners(pg, bucket) {
     // re-renders or the page closes; that isn't a site error.
     if (reason === 'net::ERR_ABORTED' && !request.url().startsWith(BASE_URL)) {
       console.log(`  (ignoring aborted third-party request: ${request.url()})`);
+      return;
+    }
+    // Dependabot PRs get no secrets, so token.js has an empty Mapbox token
+    // and every tile request fails; that says nothing about the site.
+    if (KEYLESS_MAPBOX.test(request.url())) {
+      console.log(`  (ignoring Mapbox request with no token: ${request.url()})`);
       return;
     }
     if (FLAKY_THIRD_PARTY.test(request.url())) {
