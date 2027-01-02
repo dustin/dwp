@@ -147,6 +147,11 @@ enum WatchKind {
     /// button, so this goes by screen size.
     static var hasActionButton: Bool { WKInterfaceDevice.current().screenBounds.width >= 205 }
 
+    /// The Action button is on the screen's left: the side away from the
+    /// crown. Worn upside down (crown on the left, Settings › General ›
+    /// Orientation) it's on the right (#267).
+    static var actionOnLeft: Bool { WKInterfaceDevice.current().crownOrientation != .left }
+
     /// Double tap reaches apps from watchOS 11 (Series 9, Ultra 2 and later).
     static var mayDoubleTap: Bool {
         if #available(watchOS 11.0, *) { return true }
@@ -188,7 +193,7 @@ struct MessagePage: View {
         if locked {
             VStack(alignment: .leading, spacing: 1) {
                 if WatchKind.hasActionButton {
-                    Text("◀ Action to send").foregroundStyle(.orange)
+                    ActionHint(text: "Action to send").foregroundStyle(.orange)
                     // until a press has reached the app, it may not be set up for it (#250)
                     if !RunMessages.actionSeen {
                         Text("Not set up? Settings › Action Button › Workout › Downwind Pro")
@@ -239,7 +244,7 @@ struct HelpPage: View {
             Spacer(minLength: 0)
             if let a = messages.armedAt, now.timeIntervalSince(a) <= RunMessages.confirmWithin {
                 ring(1, label: "Again", color: .red)
-                Text("◀ Press Action again").font(.caption2).foregroundStyle(.orange)
+                ActionHint(text: "Press Action again").font(.caption2).foregroundStyle(.orange)
             } else if !locked, live.lastSaid?.urgent == true || live.pending.last?.urgent == true {
                 // sent: take it back for everyone at once (ends the alert on maps, tells who got it)
                 Button { messages.sendNow(RunMessages.cancelHelp) } label: {
@@ -249,8 +254,9 @@ struct HelpPage: View {
             } else if !locked {
                 HoldToSend(message: message) { messages.sendNow(message) }
             } else {
-                Text(WatchKind.hasActionButton ? "◀ Action twice to send" : "")
-                    .font(.caption2).foregroundStyle(.orange)
+                if WatchKind.hasActionButton {
+                    ActionHint(text: "Action twice to send").font(.caption2).foregroundStyle(.orange)
+                }
                 Text(ready ? "Ready: turn the crown up steadily to send" : "Hold the crown still 3 s, then turn it up")
                     .font(.caption2).foregroundStyle(ready ? .yellow : .cyan)
             }
@@ -335,5 +341,16 @@ private struct DoubleTapSend: View {
             .buttonStyle(.plain).frame(width: 1, height: 1).opacity(0.01)
             .accessibilityLabel("Send")
             .modifier(PrimaryAction())
+    }
+}
+
+/// A hint pointing at the Action button, on the side it's on (#267).
+struct ActionHint: View {
+    let text: String
+
+    var body: some View {
+        let left = WatchKind.actionOnLeft
+        Text(left ? "◀ \(text)" : "\(text) ▶")
+            .frame(maxWidth: .infinity, alignment: left ? .leading : .trailing)
     }
 }
