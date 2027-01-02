@@ -1,0 +1,51 @@
+name: Record page fixtures
+
+# Re-records tests/fixtures/pages (the data tests/pages-test.mjs serves,
+# dwp #233) from the live data host and commits it to main. Run it when a
+# page starts reading new files or a file's format changes.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04  # Playwright 1.56 has no Chromium for ubuntu-latest (26.04)
+    defaults:
+      run:
+        working-directory: ./web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+
+      - run: npx playwright install --with-deps chromium
+
+      # Maps aren't fetched by the test, so no Mapbox token is needed.
+      - name: Build site
+        run: |
+          for site in rider hub; do
+            echo "export const MAPBOX_TOKEN = '';" > $site/token.js
+          done
+          npm run build
+
+      # Pages failing here are recorded as they are and shown in the log;
+      # the commit still goes in.
+      - name: Record
+        run: RECORD=1 node tests/pages-test.mjs || echo "::warning::some pages failed while recording, see the log"
+
+      - name: Commit
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898289+github-actions[bot]@users.noreply.github.com'
+          git add -A tests/fixtures/pages
+          if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
+          git commit -m "Re-record page test fixtures (#233)"
+          git push

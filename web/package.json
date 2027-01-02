@@ -9,7 +9,9 @@
     "dev": "npm run dev:rider",
     "dev:rider": "observable preview -c rider.config.js --host=localhost --port=3001",
     "dev:hub": "observable preview -c hub.config.js --host=localhost --port=3002",
-    "observable": "observable"
+    "observable": "observable",
+    "test:pages": "node tests/pages-test.mjs",
+    "test:pages:record": "RECORD=1 node tests/pages-test.mjs"
   },
   "dependencies": {
     "@observablehq/framework": "^1.13.4",

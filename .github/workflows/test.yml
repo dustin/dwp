@@ -173,6 +173,11 @@ jobs:
       - name: Test hub with live feeds hung
         run: BASE_URL=http://localhost:3000 node tests/hung-feeds-test.js
 
+      # Every page of both sites on recorded data (tests/fixtures/pages),
+      # every input driven once, same checks for all (dwp #233).
+      - name: Test every page on recorded data
+        run: node tests/pages-test.mjs
+
       - name: Upload test artifacts on failure
         if: failure()
         uses: actions/upload-artifact@v7

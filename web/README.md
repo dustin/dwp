@@ -38,6 +38,8 @@ Pushing to `main` builds both and deploys `dist/hub` to `/var/www/dwp/` and `dis
 
 `tests/dashboard-test.js` loads the rider site and follows its links (`BASE_URL`, default `http://localhost:3000`). `runtest.sh` builds, serves `dist/rider` with nginx and runs it. `tests/run-backend-availability-test.js` checks that every run in the CDN's runs.csv has a track there.
 
+`tests/pages-test.mjs` (CI runs it) loads every page in `dist/hub` and `dist/rider` on recorded data, drives each radio, checkbox, select, slider and button once, and fails on errors, drawn error text, or a page that's emptier than when it was recorded (fewer charts, table rows or maps, more "No data"). New pages are picked up from `dist/` by themselves; pages that need a query string are tested with the first link to them. The data is in `tests/fixtures/pages`: re-record it when a page starts reading new files or a file's format changes, with the **Record page fixtures** workflow (it commits the new recording to main) or locally with `RECORD=1 node tests/pages-test.mjs`. `ONLY=run.html` tests one page.
+
 `tests/net-test.mjs` checks `lib/components/net.js`'s timeouts against a local server, and `tests/hung-feeds-test.js` loads the hub's pages with every live source hung (CI runs both).
 
 ## When the network fails

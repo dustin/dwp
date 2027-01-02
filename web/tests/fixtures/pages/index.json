@@ -1,0 +1,1060 @@
+{
+ "time": 1798912346672,
+ "responses": {
+  "https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,200..900;1,8..60,200..900&display=swap": {
+   "status": 200,
+   "type": "text/css; charset=utf-8",
+   "body": "ff9551b879c4a970.gz"
+  },
+  "https://fonts.gstatic.com/s/sourceserif4/v15/vEFy2_tTDB4M7-auWDN0ahZJW3IX2ih5nk3AucvUHf6OAVIJmeUDygwjivBtrhw.ttf": {
+   "status": 200,
+   "type": "font/ttf",
+   "body": "fa9176e8dbfa26a9.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dpauwela/day%3D2027-01-01/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "baa73a11cfeaae40.gz"
+  },
+  "https://fonts.gstatic.com/s/sourceserif4/v15/vEFy2_tTDB4M7-auWDN0ahZJW3IX2ih5nk3AucvUHf6OAVIJmeUDygwjihdqrhw.ttf": {
+   "status": 200,
+   "type": "font/ttf",
+   "body": "387aecda251fb8dd.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dwaimea/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "7002c102ce17a30f.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dn_hawaii/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "899a2026fe8edfd9.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dpauwela/day%3D2027-01-01/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "6f22ca316b3823c0.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dpauwela/day%3D2027-01-02/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "5e03649bee601d53.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dpauwela/day%3D2027-01-02/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "0d3907199fd0fd95.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dbarbers_point/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "07c16af65bda0ded.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dwaimea/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "c55bf6c375a65574.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dbarbers_point/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "376b69a643aacca6.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dwaimea/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "aebb4f93d28424ee.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dwaimea/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "74892fe3c2632bd0.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dbarbers_point/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "c78d17fe26841503.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dhilo/day%3D2027-01-01/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "1e48fc6e474f49f7.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dmokapu/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "2ddba215beb3b307.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dbarbers_point/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "c0e84b135e58e14b.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dnw_hawaii/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "4d7ab78ab821cddf.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dmokapu/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "e86f9fa591ac54e1.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dmokapu/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "e68fc722718c1171.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dhilo/day%3D2027-01-02/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "98b82c8a758a223b.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dhilo/day%3D2027-01-01/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "700012b6ae7226de.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dmokapu/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "0c1794248f0d7972.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dhilo/day%3D2027-01-02/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "44715d094271c50f.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dsw_hawaii/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "8b5c28176b7f08be.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dsw_hawaii/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "e38a20aa15fb6413.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dse_hawaii/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "029895c5551a4aa6.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dnw_hawaii/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "02330c1df69434e1.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dsw_hawaii/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "947f92cd7ae61c79.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dse_hawaii/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "c77dd9cbee717afb.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dnw_hawaii/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "969f403bd4374227.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dn_hawaii/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "3602908ef869203e.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dn_hawaii/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "bb950a746372b157.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dnw_hawaii/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "608e86378f4c05e5.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dsw_hawaii/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "cec823142d1ed99c.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dse_hawaii/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "b76ee0954c88a25d.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dn_hawaii/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "7a48419fcfc2da91.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dse_hawaii/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "395a78a60a070349.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dhilo/day%3D2026-12-31/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "a3c8c028460b3056.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dhilo/day%3D2026-12-31/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "607524b600adebde.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dhilo/day%3D2026-12-30/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "eae445ad9d425952.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dhilo/day%3D2026-12-30/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "6bf788e13160f1e4.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dbarbers_point/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "2467974a0afb2f4b.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dbarbers_point/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "11342117f68146e8.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dbarbers_point/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "eda3aaca9fb523fd.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dbarbers_point/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "9bf99b67a1cb7495.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dmokapu/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "5e6455e58962a22d.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dmokapu/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "090506d09794c8b7.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dmokapu/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "21e9dfe53548d7a7.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dmokapu/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "450781b72c77325b.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dn_hawaii/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "926c8786ba7ac4c8.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dn_hawaii/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "a868199c7916383c.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dn_hawaii/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "3c3a31d982c70f27.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dn_hawaii/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "32f67c6ab435aa16.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dpauwela/day%3D2026-12-31/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "cbf465b29ff0faf0.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dnw_hawaii/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "b93f0f83f1910e81.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dpauwela/day%3D2026-12-31/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "49711bade56adbe9.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dnw_hawaii/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "f3eff6fb3043969c.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dpauwela/day%3D2026-12-30/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "4bf065eeb1371a9f.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dpauwela/day%3D2026-12-30/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "c86afe9f01fa7da5.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dnw_hawaii/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "076f9e0c49bd5372.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dnw_hawaii/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "6453943d99a20aa5.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dse_hawaii/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "f044d2b72bb42bbf.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dse_hawaii/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "0c8f43a9133e4084.gz"
+  },
+  "https://fonts.gstatic.com/s/sourceserif4/v15/vEFy2_tTDB4M7-auWDN0ahZJW3IX2ih5nk3AucvUHf6OAVIJmeUDygwjisltrhw.ttf": {
+   "status": 200,
+   "type": "font/ttf",
+   "body": "670dedde090d5ee7.gz"
+  },
+  "https://fonts.gstatic.com/s/sourceserif4/v15/vEF02_tTDB4M7-auWDN0ahZJW1ge6NmXpVAHV83Bfb_US2D2QYxoUKIkn98pRl9dCw.ttf": {
+   "status": 200,
+   "type": "font/ttf",
+   "body": "e11e1563c7230f35.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dse_hawaii/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "bbc178f703f66183.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dse_hawaii/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "c127d892384061ca.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dsw_hawaii/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "316088968050c365.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dsw_hawaii/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "0ab96d0bdb0952d9.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/live/swell.json": {
+   "status": 200,
+   "type": "application/json",
+   "body": "5ec5f91f006d5b0a.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dsw_hawaii/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "891b351c03ba38cb.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/riders.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "02c0de55433d2fc9.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/live/alerts.json": {
+   "status": 200,
+   "type": "application/json",
+   "body": "98e5d9b155c65bb4.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dsw_hawaii/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "5e7a184b0500bb1e.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkihei/day%3D2027-01-03/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "e937e541cd61f549.gz"
+  },
+  "https://api.downwind.pro/public/live": {
+   "status": 200,
+   "type": "application/json; charset=utf-8",
+   "body": "6a7fc36d2944c1a3.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkihei/day%3D2027-01-04/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "6036a1b0a1427da5.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dhookipa/day%3D2027-01-03/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "8d7e6ffc801748a2.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkihei/day%3D2027-01-05/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "f58a6bad470c2303.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dhookipa/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "062bf3dbd5d47e0d.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkihei/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "fa5c6fdd46765d6a.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dhookipa/day%3D2027-01-04/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "271a6b2c211c2595.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/hub.json": {
+   "status": 200,
+   "type": "application/json",
+   "body": "2e7380ac1ddfb1ec.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dpauwela/day%3D2026-12-27/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "9e62bac795460a14.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dpauwela/day%3D2026-12-28/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "009b59a4d580612e.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/live/wind.json": {
+   "status": 200,
+   "type": "application/json",
+   "body": "6786cc0b219002b4.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dpauwela/day%3D2026-12-29/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "03ac78f1b02dc99a.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dhookipa/day%3D2027-01-05/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "cbde334dfd7d5341.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dpauwela/day%3D2026-12-26/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "523636c6c13b11e4.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind/site%3Dhookipa/day%3D2027-01-02/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "9126109f406c7c6d.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_motion/site%3Dulua/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "54c7c6d2b465eff0.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_motion/site%3Dulua/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "1605f9a70aaf292b.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_images/site%3Dwailea/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "96047c676712d284.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_images/site%3Dulua/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "87b4c0ef54a559bd.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/live/watch/kihei.json": {
+   "status": 200,
+   "type": "application/json",
+   "body": "cac2c36d809990c5.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_motion/site%3Dwailea/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "7bfa2dedf9ec93ed.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_images/site%3Dulua/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "da715008433f0660.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_motion/site%3Dpoolenalena/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "b0a7a887c86c416d.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_motion/site%3Dwailea/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "a03657a2ddce9db5.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_images/site%3Dwailea/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "7eda31f8f6120d03.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_motion/site%3Dpoolenalena/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "f4ece5bbb268a975.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_images/site%3Dpoolenalena/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "dd861800d1af2850.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_images/site%3Dpoolenalena/day%3D2027-01-02/data.csv": {
+   "status": 404,
+   "type": "text/html; charset=utf-8",
+   "body": "6cd0ed20e4cd3b1a.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dwaimea/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "c93e2b34084a3254.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dwaimea/day%3D2026-12-31/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "a7137004bf069911.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_images/site%3Dwailea_pano/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "835fd274a1302a63.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_images/site%3Dwailea_pano/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "c51c528cee37053d.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/current_forecast/site%3Dkihei/day%3D2027-01-04/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "4899278fbf15a894.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/current_forecast/site%3Dkihei/day%3D2027-01-03/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "1832208049ca4ebb.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkihei/day%3D2027-01-06/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "341a7d4b71770d3c.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkihei/day%3D2027-01-08/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "1dc0a234faf3c3e5.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkihei/day%3D2027-01-07/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "5359e8049a6bba54.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/current_forecast/site%3Dkihei/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "23aad4bc9935bac9.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkihei/day%3D2027-01-09/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "d078ae4a18126e7b.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dwaimea/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "3827654ff7b9fc7e.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind/site%3Dkihei/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "3b52d8d86bf07a73.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind/site%3Dkihei/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "dfabe671e7e8eb88.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_spectrum/site%3Dwaimea/day%3D2026-12-30/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "eb4f7d1412442110.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dwailea/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "9947ae6f4a6312d8.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dwailea/day%3D2027-01-03/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "b8810b0d983e315a.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind/site%3Dwailea/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "20ee24783c351df5.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind/site%3Dwailea/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "3529d64c52440c91.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/activities.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "cdfcf1e7392b0384.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/routes.json": {
+   "status": 200,
+   "type": "application/json",
+   "body": "6cc4108ef12d4553.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Djeff/runs.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "38fa924670347781.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Dbrian/runs.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "12489391c17a7530.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Dmariegrace/runs.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "a742b3b2e2a52f06.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Dwalter/runs.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "9cf41c4bea68e8a5.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Dapphia/runs.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "d847355dfd567498.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/runs.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "fa485ff85aa055fa.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cams/site=wailea_pano/day=2027-01-02/2027-01-02T173706Z-kihei.jpg": {
+   "status": 200,
+   "type": "image/png",
+   "body": "bc7e2313b5a08c9c.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cams/site=wailea_pano/day=2027-01-02/2027-01-02T173706Z-makena.jpg": {
+   "status": 200,
+   "type": "image/png",
+   "body": "36fe9eaeaaa29fc5.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cams/site=wailea_pano/day=2027-01-02/2027-01-02T173706Z-wailea.jpg": {
+   "status": 200,
+   "type": "image/png",
+   "body": "4d6a81092e8e1bdc.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cams/site=poolenalena/day=2027-01-01/2027-01-02T043838Z-flow.jpg": {
+   "status": 200,
+   "type": "image/png",
+   "body": "480dff6b969e7599.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cams/site=ulua/day=2027-01-02/2027-01-02T173712Z-flow.jpg": {
+   "status": 200,
+   "type": "image/png",
+   "body": "df9a8dbc4f97e226.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cams/site=wailea/day=2027-01-02/2027-01-02T170653Z-flow.jpg": {
+   "status": 200,
+   "type": "image/png",
+   "body": "1b8b74192f44604f.gz"
+  },
+  "https://api.downwind.pro/public/live?after=0": {
+   "status": 200,
+   "type": "application/json; charset=utf-8",
+   "body": "0c91fe3654355e5e.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/current_forecast/site%3Dmaliko/day%3D2027-01-04/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "0c33f53fc30ef502.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/live/watch/maliko.json": {
+   "status": 200,
+   "type": "application/json",
+   "body": "d20ac0397ed64322.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/current_forecast/site%3Dmaliko/day%3D2027-01-03/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "1bd0a6033e991493.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dhookipa/day%3D2027-01-09/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "3edb627bd94bb6f2.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dhookipa/day%3D2027-01-08/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "16df92c0e0f34c42.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dhookipa/day%3D2027-01-07/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "61eb0814c76ff958.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dhookipa/day%3D2027-01-06/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "af0951c61e2db727.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/current_forecast/site%3Dmaliko/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "676fb1c18b4ff384.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind/site%3Dhookipa/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "888c555a46b8949c.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkanaha/day%3D2027-01-04/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "f84f7f570325f32a.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkanaha/day%3D2027-01-03/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "8d096cc45c7a9b1c.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkanaha/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "6973ea52edfb5021.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkanaha/day%3D2027-01-05/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "b10ca68018b462ef.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkanaha/day%3D2027-01-06/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "768c53b0cd7692cc.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind_forecast/site%3Dkanaha/day%3D2027-01-07/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "05dd299ef899dc77.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind/site%3Dkanaha/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "d703da7a49f42b19.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind/site%3Dkanaha/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "f786c5500d2bcb36.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_motion/site%3Dkahului_harbor/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "374bce0264265f99.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_images/site%3Dkahului_harbor/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "7edc5811ac3b9247.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_motion/site%3Dkahului_harbor/day%3D2027-01-02/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "4c5d60dd59520e6b.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cam_images/site%3Dkahului_harbor/day%3D2027-01-01/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "0fdd696230ef2496.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Dmariegrace/run_buoy.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "605b529c7289f499.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/run_buoy.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "0d1c9a7ed894ffe0.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Dapphia/run_buoy.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "5b5fb5ecc1befe06.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Djeff/run_buoy.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "0e22d5a5efbaccec.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Dbrian/run_buoy.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "2c97626f0b3b6c3e.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Dwalter/run_buoy.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "fbcc73b47e6142a6.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dwaimea/day%3D2026-12-26/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "23292e47acd8803d.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dwaimea/day%3D2026-12-27/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "6ef94910576a34cc.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dwaimea/day%3D2026-12-28/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "82797d0ff83557c7.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/swell_partition/site%3Dwaimea/day%3D2026-12-29/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "ce41e650d2794f44.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cams/site=kahului_harbor/day=2027-01-02/2027-01-02T173720Z-flow.jpg": {
+   "status": 200,
+   "type": "image/png",
+   "body": "4c883e988095595d.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/heatmap/region%3Dkihei/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "2fd802d67c9c1474.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/replay/region%3Dkihei/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "d957e4b7574a048e.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/heatmap/region%3Dmaui-north-shore/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "62758b505a652224.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/replay/region%3Dmaui-north-shore/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "85bf0029dfae23ba.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/heatmap/fastest/overview.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "5eaf6f8413312169.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/heatmap/overview.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "d4aec3179e18a477.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/crashes.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "c98726297e081b6c.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3Da0f4261b-c6f3-44e3-a2ef-0c8a9364d618/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "5ebc2d8c7cee1ab2.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3Dbbc4a590-6a74-4e24-bd69-75eed3971457/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "30f9d3b8e56002f0.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3Dd17bf19b-1e3b-4320-a8d4-7adae6befd8e/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "fb744a296fbaddca.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3D90b9bb35-dbea-4288-94c1-2b3c369ed5ad/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "d5d1955ee3b75d9d.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3D670636fe-30f6-44d9-916f-2bdfc31491f6/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "ab635fc65a728d76.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3Defd036f8-b299-4757-bc95-079b30a5f95e/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "01719aefe1ecb18a.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3Dc7701446-b66d-4cb9-84b1-259981596b20/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "d4ea3dbc67fdafaf.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3D0ff3ce19-8dad-4ee9-9e17-7545b7124a7b/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "cafe796f0ddc2ed2.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3D425a5d5f-aa72-4583-84c2-158b75665fe1/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "0f155da0e5fc51a6.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3Db5d5ead6-36ed-4333-a6f8-2d4b023c5430/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "8fef86a9a8260f41.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3D72d22abc-9e1e-4c1b-8ddb-fdd954024f6b/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "63be1e9e12c94284.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3D3cad795b-963e-4ac3-88fc-2ff20923cb45/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "4b5cef6ae8070ce0.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3D919757cb-899e-49de-afa8-300280171ef9/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "6e190656e90bb7f1.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3D4241c2c4-2618-4f8a-8b93-4d2d6ae1823e/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "f829b66f5be9bd6b.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3D919d9202-d597-47bb-aa12-2a09c77aaa6d/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "083a8ed98c50625a.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3D6324c63f-1660-4794-94c2-4fb7f1217dea/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "b7f4de97b311cd7c.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3Da2963668-9fb5-4676-acc7-48ab41a1c103/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "867f085136cd6147.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3D266d9a9e-d7a4-4436-b8ca-7e25425b1cab/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "0d3187af4c481f9e.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3Daef776d2-4b23-481a-8fd9-b0eb5d818ad3/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "5859eb32a8948b4d.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3Dce838b1c-9b9a-4d7e-a48b-65441789ca2e/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "9a128d82b12711af.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3D5f5624d1-fd2e-4564-a50d-b791142ec8d0/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "a7e831c3043bc4df.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/beach-lines.json": {
+   "status": 200,
+   "type": "application/json",
+   "body": "9bf6fbc18c41bb4d.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/together.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "f85ab26368902040.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3Da0f4261b-c6f3-44e3-a2ef-0c8a9364d618/current.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "c454f404620714f0.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cams/site=wailea_pano/day=2027-01-01/2027-01-02T020559Z-wailea.jpg": {
+   "status": 200,
+   "type": "image/png",
+   "body": "e4770424fe5cb1e8.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3Da0f4261b-c6f3-44e3-a2ef-0c8a9364d618/run.json": {
+   "status": 200,
+   "type": "application/json",
+   "body": "0a8f9568e69c998b.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cams/site=wailea_pano/day=2027-01-01/2027-01-02T014633Z-kihei.jpg": {
+   "status": 200,
+   "type": "image/png",
+   "body": "08c9f24ea549f5b8.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cams/site=wailea_pano/day=2027-01-01/2027-01-02T021630Z-makena.jpg": {
+   "status": 200,
+   "type": "image/png",
+   "body": "8f92ca1b9e7b5115.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/cams/site=wailea/day=2027-01-01/2027-01-02T021708Z-flow.jpg": {
+   "status": 200,
+   "type": "image/png",
+   "body": "8c56e65c56881294.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Ddustin/dwid%3Df994cea0-9ca5-4c99-9017-49f3e2f0a35a/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "947a110f9f1cec87.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/wind/site%3Dkihei/day%3D2026-12-29/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "a1916b55c003b00a.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Dwalter/dwid%3D57d3c3b8-17bf-4ba6-a9dd-98d0f9302f5f/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "2c1a2db06ed285f9.gz"
+  },
+  "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3Djeff/dwid%3D8597171b-4816-48df-9dcc-b4d2aebb498a/data.csv": {
+   "status": 200,
+   "type": "text/csv; charset=utf-8",
+   "body": "ba02b1f3cba07d45.gz"
+  }
+ }
+}
