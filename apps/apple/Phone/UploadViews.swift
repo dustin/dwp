@@ -686,7 +686,7 @@ struct YouView: View {
 
 /// Test setting (dwp #235): the watch records its raw motion during runs,
 /// and each run's capture lands in iCloud Drive/Downwind Pro/Runs/ next to
-/// its GPX. Nothing goes to the server.
+/// its GPX, and goes to the dwp database when dwp-api takes it (dwp #265).
 struct MotionCaptureToggle: View {
     @AppStorage("motion-capture") private var on = false
 
@@ -694,7 +694,7 @@ struct MotionCaptureToggle: View {
         Toggle(isOn: $on) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Record watch motion")
-                Text("Test: saves the watch's motion during runs to iCloud Drive, about 20 MB an hour.")
+                Text("Test: saves the watch's motion during runs to iCloud Drive, about 20 MB an hour, and sends it to downwind.pro when that's turned on for you.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

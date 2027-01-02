@@ -140,6 +140,7 @@ final class Uploads: ObservableObject {
 
     func kick() {
         Task { await step() }
+        MotionUploads.shared.kick()  // watch motion captures waiting to go (dwp #265)
     }
 
     /// One pass: send what's unsent, ask about what's waiting, say what's

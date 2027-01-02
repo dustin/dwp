@@ -115,10 +115,12 @@ final class Pairing: NSObject, WCSessionDelegate {
     /// A run recorded on the watch. The file goes away when this returns,
     /// so it's read here.
     func session(_ session: WCSession, didReceive file: WCSessionFile) {
-        // A watch motion capture (#235): only kept in iCloud Drive.
-        if let meta = file.metadata, meta["motion"] is String, let name = meta["name"] as? String,
+        // A watch motion capture (#235): kept in iCloud Drive.
+        if let meta = file.metadata, let upload = meta["motion"] as? String, let name = meta["name"] as? String,
            let data = try? Data(contentsOf: file.fileURL) {
             ICloudRuns.save(data, name: name)
+            // and to the dwp database, if dwp-api takes it (dwp #265)
+            Task { @MainActor in MotionUploads.shared.accept(data, upload: upload) }
             return
         }
         guard let meta = file.metadata, let id = meta["upload"] as? String,

@@ -9,7 +9,8 @@ import WatchConnectivity
 /// `<session>.motion.csv.gz` beside the run's journal (DwpFeed/MotionLog.swift
 /// has the format). At Stop the file goes to the phone, which saves it in
 /// iCloud Drive/Downwind Pro/Runs/ next to the run's GPX; the watch deletes
-/// it once the phone has it. Nothing goes to the server.
+/// it once the phone has it. The phone also sends it to the dwp database
+/// when dwp-api takes it (Phone/MotionUploads.swift, dwp #265).
 final class MotionCapture: @unchecked Sendable {
     static let shared = MotionCapture()
     static let key = "motion-capture"
