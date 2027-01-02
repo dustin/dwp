@@ -1,4 +1,10 @@
 {
+ "hub/bot.html": {
+  "charts": 0,
+  "rows": 66,
+  "maps": 0,
+  "placeholders": 0
+ },
  "hub/buoy.html": {
   "charts": 8,
   "rows": 0,
@@ -10,12 +16,6 @@
   "rows": 0,
   "maps": 0,
   "placeholders": 2
- },
- "hub/bot.html": {
-  "charts": 0,
-  "rows": 66,
-  "maps": 0,
-  "placeholders": 0
  },
  "hub/buoy/barbers_point.html": {
   "charts": 17,
@@ -35,17 +35,17 @@
   "maps": 0,
   "placeholders": 0
  },
- "hub/buoy/pauwela.html": {
-  "charts": 9,
-  "rows": 0,
-  "maps": 0,
-  "placeholders": 2
- },
  "hub/buoy/nw_hawaii.html": {
   "charts": 17,
   "rows": 0,
   "maps": 0,
   "placeholders": 0
+ },
+ "hub/buoy/pauwela.html": {
+  "charts": 9,
+  "rows": 0,
+  "maps": 0,
+  "placeholders": 2
  },
  "hub/buoy/se_hawaii.html": {
   "charts": 17,
@@ -83,20 +83,20 @@
   "maps": 0,
   "placeholders": 0
  },
- "hub/live.html": {
-  "charts": 0,
-  "rows": 0,
-  "maps": 1,
-  "placeholders": 0
- },
  "hub/lowbattery.html": {
   "charts": 1,
   "rows": 0,
   "maps": 0,
   "placeholders": 0
  },
+ "hub/live.html": {
+  "charts": 0,
+  "rows": 0,
+  "maps": 1,
+  "placeholders": 0
+ },
  "hub/kihei.html": {
-  "charts": 8,
+  "charts": 9,
   "rows": 0,
   "maps": 0,
   "placeholders": 0
@@ -113,20 +113,20 @@
   "maps": 0,
   "placeholders": 0
  },
+ "hub/maliko.html": {
+  "charts": 9,
+  "rows": 4,
+  "maps": 0,
+  "placeholders": 0
+ },
  "hub/reterminal.html": {
   "charts": 1,
   "rows": 0,
   "maps": 0,
   "placeholders": 0
  },
- "hub/maliko.html": {
-  "charts": 8,
-  "rows": 4,
-  "maps": 0,
-  "placeholders": 0
- },
  "hub/tides.html": {
-  "charts": 0,
+  "charts": 5,
   "rows": 0,
   "maps": 0,
   "placeholders": 0
@@ -143,16 +143,16 @@
   "maps": 0,
   "placeholders": 0
  },
- "hub/wind.html": {
-  "charts": 8,
-  "rows": 13,
-  "maps": 0,
-  "placeholders": 0
- },
  "hub/where.html": {
   "charts": 4,
   "rows": 0,
   "maps": 3,
+  "placeholders": 0
+ },
+ "hub/wind.html": {
+  "charts": 8,
+  "rows": 13,
+  "maps": 0,
   "placeholders": 0
  },
  "hub/where.html?spot=kihei": {
@@ -215,13 +215,13 @@
   "maps": 1,
   "placeholders": 0
  },
- "rider/signin.html": {
-  "charts": 0,
+ "rider/tides.html": {
+  "charts": 5,
   "rows": 0,
   "maps": 0,
   "placeholders": 0
  },
- "rider/tides.html": {
+ "rider/signin.html": {
   "charts": 0,
   "rows": 0,
   "maps": 0,
@@ -263,6 +263,12 @@
   "maps": 1,
   "placeholders": 0
  },
+ "rider/compare.html?id1=a0f4261b-c6f3-44e3-a2ef-0c8a9364d618&id2=d17bf19b-1e3b-4320-a8d4-7adae6befd8e": {
+  "charts": 10,
+  "rows": 4,
+  "maps": 1,
+  "placeholders": 0
+ },
  "rider/together.html?id=a0f4261b-c6f3-44e3-a2ef-0c8a9364d618": {
   "charts": 4,
   "rows": 0,
@@ -275,14 +281,8 @@
   "maps": 0,
   "placeholders": 0
  },
- "rider/compare.html?id1=a0f4261b-c6f3-44e3-a2ef-0c8a9364d618&id2=d17bf19b-1e3b-4320-a8d4-7adae6befd8e": {
-  "charts": 10,
-  "rows": 4,
-  "maps": 1,
-  "placeholders": 0
- },
  "rider/foils.html?downwind=0": {
-  "charts": 0,
+  "charts": 1,
   "rows": 4,
   "maps": 0,
   "placeholders": 0
