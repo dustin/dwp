@@ -479,7 +479,7 @@ export function runViewer(
 
   // One run: the moment's clock time, speed, heart rate, distance, wind and
   // current, and a smaller line with elapsed time, distance from land and
-  // the odometers; a dashed line to the nearest land.
+  // the odometers; a dashed line to the nearest land (a layer, off at first).
   function readOne(d) {
     const meta = metas[0];
     const approx = approximate[0];
@@ -692,6 +692,13 @@ export function runViewer(
         on: true,
         apply: on => buoyEl && (buoyEl.style.display = (shown.buoy = on) ? '' : 'none'),
       },
+      // Off until picked, as on the phones: the line follows every move.
+      single && !approximate[0] && {
+        key: 'nearest-land',
+        title: 'Nearest land',
+        on: false,
+        apply: on => ['nearest-land', 'nearest-land-point'].forEach(id => visible(id, (shown.nearestLand = on))),
+      },
       trimmed && { key: 'trimmed', title: 'Trimmed parts', on: true, apply: on => visible('trimmed', (shown.trimmed = on)) },
       courseLines.length && {
         key: 'course',
@@ -750,12 +757,14 @@ export function runViewer(
           id: 'nearest-land',
           type: 'line',
           source: 'nearest-land',
+          layout: { visibility: shown.nearestLand ? 'visible' : 'none' },
           paint: { 'line-color': '#ff6b6b', 'line-width': 2, 'line-opacity': 0.85, 'line-dasharray': [2, 2] },
         });
         map.addLayer({
           id: 'nearest-land-point',
           type: 'circle',
           source: 'nearest-land',
+          layout: { visibility: shown.nearestLand ? 'visible' : 'none' },
           filter: ['==', ['geometry-type'], 'Point'],
           paint: { 'circle-radius': 4, 'circle-color': '#ff6b6b', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1 },
         });
